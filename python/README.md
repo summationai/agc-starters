@@ -16,3 +16,5 @@ You need uv and Node 24 (for the UI). `agc up` doesn't install dependencies: run
 ## Layout
 
 The server is `app/main.py` (routes), `auth.py` (sign-in), `worker.py` (jobs) and `db.py`. The UI is in `web/src/`, the same as the TypeScript starter's: the welcome page in `App.tsx` (its facts come from `app/welcome.py`, `GET /api/welcome`) and the Notes example in `Notes.tsx`. Both are yours to replace. Schema changes go in `migrations/`, and the checks in `agentcloud.toml`. AGENTS.md says how to add a route, a table or a job.
+
+Add web pages in `web/src/pages.tsx` and mark a page anonymous only if it needs no session. `npm run build` prerenders the page views; production serves HTML and Markdown only for public pages. Discovery uses the summary in `features.toml` if present. To supply your own `robots.txt`, `sitemap.xml`, `llms.txt` or `agents.md`, put it in `web/public/`. Generated robots allows search and AI input on public pages, not AI training. To opt in to training, set `ai_train = true` under `[discovery]` in `agentcloud.toml` and ship.

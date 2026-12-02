@@ -12,6 +12,7 @@ import type { Stack } from '../lib/stack.ts';
 import { dev } from './dev.ts';
 import { cookieAttrs, type Jar, req, type Res, signIn, UUID } from './http.ts';
 import { mcpTests } from './mcp.ts';
+import { publicPages } from './pages.ts';
 import { storageTests } from './storage.ts';
 import { welcomeApi, welcomeCopy } from './welcome.ts';
 
@@ -22,7 +23,7 @@ const parse = (l: string) => { try { const j = JSON.parse(l); return j && typeof
 const tag = () => randomBytes(4).toString('hex');
 
 export const CONF_TESTS = [
-  'CONF:build', 'CONF:bind', 'CONF:routes', 'CONF:health', 'CONF:sigterm-web', 'CONF:sigterm-worker', 'CONF:memory', 'CONF:readonly',
+  'CONF:build', 'CONF:bind', 'CONF:routes', 'CONF:public-pages', 'CONF:health', 'CONF:sigterm-web', 'CONF:sigterm-worker', 'CONF:memory', 'CONF:readonly',
   'CONF:missing-env', 'CONF:dev-routes', 'CONF:mirror-pool', 'CONF:reload-api', 'CONF:reload-ui', 'CONF:reload-worker', 'CONF:cookies', 'CONF:db-tls',
   'CONF:keys', 'CONF:no-ddl', 'CONF:signin', 'CONF:signin-state', 'CONF:mail', 'CONF:mail-once', 'CONF:jobs-race', 'CONF:jobs-idle', 'CONF:jobs-prompt', 'CONF:jobs-prune', 'CONF:logs-json', 'CONF:error-log',
   'CONF:debug-route-hidden', 'CONF:host-cookies', 'CONF:events', 'CONF:no-pii', 'CONF:smoke', 'CONF:invariants', 'CONF:csrf-json', 'CONF:csrf-origin', 'CONF:body-validation', 'CONF:headers', 'CONF:app', 'CONF:seed',
@@ -157,13 +158,13 @@ export async function conform(stack: Stack, opts: { dev: boolean; log: (m: strin
       const jar: Jar = new Map();
       const root = await req(env, web, jar, 'GET', '/');
       const api404 = await req(env, web, jar, 'GET', `/api/no-such-route-${tag()}`);
-      const deep = await req(env, web, jar, 'GET', `/notes/${tag()}/deep`);
+      const notes = await req(env, web, jar, 'GET', '/notes');
       const adminPaths = ['/admin', '/internal', '/debug', '/_debug', '/manage', '/dashboard', `/dashboard/${tag()}`];
       const admin = await Promise.all(adminPaths.map(async (p) => [p, (await req(env, web, jar, 'GET', p)).status] as const));
       const answered = admin.filter(([, s]) => s !== 404).map(([p, s]) => `${p} ${s}`);
       const html = (r: typeof root) => r.status === 200 && (r.headers.get('content-type') ?? '').includes('text/html');
-      const ok = html(root) && api404.status === 404 && (api404.headers.get('content-type') ?? '').includes('json') && html(deep) && deep.text === root.text && !answered.length;
-      set('CONF:routes', (ok ? pass : fail)(`/ ${root.status} ${root.headers.get('content-type')}; unknown /api path ${api404.status} ${api404.headers.get('content-type')}; a client route ${deep.status}${deep.text === root.text ? ' (the UI)' : ' (not the UI)'}; admin-looking paths ${answered.length ? `not 404: ${answered.join(', ')}` : `all 404 (${adminPaths.length})`}`));
+      const ok = html(root) && api404.status === 404 && (api404.headers.get('content-type') ?? '').includes('json') && html(notes) && !answered.length;
+      set('CONF:routes', (ok ? pass : fail)(`/ ${root.status} ${root.headers.get('content-type')}; unknown /api path ${api404.status} ${api404.headers.get('content-type')}; known UI route /notes ${notes.status}; admin-looking paths ${answered.length ? `not 404: ${answered.join(', ')}` : `all 404 (${adminPaths.length})`}`));
 
       // SEC-3 (SHOULD): nosniff everywhere, frame-ancestors on HTML.
       const health = await req(env, web, jar, 'GET', '/api/health');
@@ -171,6 +172,8 @@ export async function conform(stack: Stack, opts: { dev: boolean; log: (m: strin
       const frames = /frame-ancestors/.test(root.headers.get('content-security-policy') ?? '');
       set('CONF:headers', (nosniff && frames ? pass : fail)(`nosniff on HTML and API: ${nosniff}; a frame-ancestors CSP on HTML: ${frames}`));
     }
+
+    set('CONF:public-pages', await publicPages(env, web));
 
     // AUTH-1, AUTH-3, AUTH-5, AUTH-4: sign-in through the app's routes, sessions, sign-out.
     const who = `conf-${tag()}@example.test`;

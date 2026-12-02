@@ -3,6 +3,7 @@ The whole app, with a database and agent.cloud's sign-in, is tested by the start
 checks in agentcloud.toml."""
 
 import asyncio
+import json
 import os
 import re
 import socket
@@ -58,16 +59,37 @@ def test_unknown_api_paths_answer_json_404() -> None:
     assert r.headers["content-type"].startswith("application/json")
 
 
-def test_proc_2_admin_looking_paths_are_no_page_and_others_are_the_ui(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
-    (tmp_path / "index.html").write_text("<!doctype html><title>ui</title>")
+@pytest.mark.parametrize("provider", [None, "none", "edge"])
+def test_web_1_to_4_page_visibility_negotiation_and_404s(monkeypatch: pytest.MonkeyPatch, tmp_path: Any, provider: str | None) -> None:
+    shell = '<div id="root"></div>'
+    (tmp_path / "index.html").write_text(shell)
+    (tmp_path / "robots.txt").write_text("custom robots")
+    (tmp_path / "llms.txt").write_text("custom llms")
+    generated = {"robots": "public robots", "sitemap": "public sitemap", "llms": "public llms"}
+    bundle = {
+        "pages": [
+            {"path": "/", "anonymous": True, "html": "<h1>Welcome</h1>", "markdown": "# Welcome"},
+            {"path": "/notes", "anonymous": False, "html": "<h1>Your notes</h1>", "markdown": "# Your notes"},
+        ],
+        "notFound": "<h1>Page not found</h1>",
+        "anonymous": generated,
+        "all": generated,
+        "agents": None,
+    }
+    (tmp_path / ".pages.json").write_text(json.dumps(bundle))
     monkeypatch.setattr(sys.modules["app.main"], "UI", tmp_path)
-    for path in ["/notes/x/deep", "/administrator", "/dashboards", "/my/admin"]:
+    monkeypatch.setattr(sys.modules["app.main"], "_provider", provider)
+    for path, markdown, public in [("/", "# Welcome", provider != "edge"), ("/notes", "# Your notes", provider == "none")]:
+        r = client.get(path, headers={"accept": "text/markdown"})
+        assert (r.status_code, r.text) == (200, markdown if public else shell), path
+        assert r.headers.get("vary") == ("Accept" if public else None), path
+    assert client.get("/robots.txt").text == ("User-agent: *\nDisallow: /\n" if provider == "edge" else "custom robots")
+    assert client.get("/%6clms.txt").status_code == (404 if provider == "edge" else 200)
+    admin_paths = ["/admin", "/internal", "/debug", "/_debug", "/manage", "/dashboard", "/dashboard/x", "/Admin/"]
+    for path in [*admin_paths, "/notes/x/deep", "/%2epages.json"]:
         r = client.get(path)
-        assert (r.status_code, r.text) == (200, "<!doctype html><title>ui</title>"), path
-    for path in ["/admin", "/internal", "/debug", "/_debug", "/manage", "/dashboard", "/dashboard/x", "/Admin/", "/api/admin"]:
-        r = client.get(path)
-        assert r.status_code == 404, path
-        assert r.headers["content-type"].startswith("application/json"), path
+        assert (r.status_code, r.text) == (404, "<h1>Page not found</h1>"), path
+        assert r.headers["content-type"].startswith("text/html"), path
 
 
 def test_signed_out_is_401() -> None:
