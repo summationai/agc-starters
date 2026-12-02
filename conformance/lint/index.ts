@@ -30,11 +30,12 @@ const migrationSql = (s: Stack) => listMigrations(join(s.dir, s.app.db.migration
 export function pageRoutes(s: Stack): string[] {
   const problems: string[] = [];
   for (const f of ['web/src/main.tsx', 'web/src/App.tsx', 'web/src/Notes.tsx']) if (!s.files.includes(f)) problems.push(`no ${f}`);
-  if (s.files.includes('web/src/main.tsx')) {
-    const main = readFileSync(join(s.dir, 'web/src/main.tsx'), 'utf8');
-    if (!/['"`]\/notes['"`]/.test(main)) problems.push('main.tsx never routes /notes');
-    if (!/\bNotes\b[^;]*from\s+['"]\.\/Notes(\.tsx)?['"]/.test(main)) problems.push('main.tsx doesn\u2019t import Notes from ./Notes.tsx');
-    if (!/\bApp\b[^;]*from\s+['"]\.\/App(\.tsx)?['"]/.test(main)) problems.push('main.tsx doesn\u2019t import App from ./App.tsx');
+  const routes = s.files.includes('web/src/pages.tsx') ? 'web/src/pages.tsx' : 'web/src/main.tsx';
+  if (s.files.includes(routes)) {
+    const main = readFileSync(join(s.dir, routes), 'utf8');
+    if (!/['"`]\/notes['"`]/.test(main)) problems.push(`${routes} never routes /notes`);
+    if (!/\bNotes\b[^;]*from\s+['"]\.\/Notes(\.tsx)?['"]/.test(main)) problems.push(`${routes} doesn’t import Notes from ./Notes.tsx`);
+    if (!/\bApp\b[^;]*from\s+['"]\.\/App(\.tsx)?['"]/.test(main)) problems.push(`${routes} doesn’t import App from ./App.tsx`);
   }
   return problems;
 }

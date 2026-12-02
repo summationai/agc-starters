@@ -7,7 +7,7 @@
   },
   "scripts": {
     "dev": "node --watch-path=server server/dev.ts",
-    "build": "vite build",
+    "build": "vite build && vite build --ssr src/prerender.tsx --outDir dist/.prerender && node web/dist/.prerender/prerender.js",
     "start": "node server/main.ts",
     "worker": "node server/worker.ts",
     "worker:dev": "node --watch-path=server server/worker.ts",
@@ -31,9 +31,11 @@
     "@types/pg": "^8.23.1",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "@types/turndown": "^5.0.6",
     "@vitejs/plugin-react": "^6.1.2",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
+    "turndown": "^7.2.5",
     "typescript": "^7.0.2",
     "vite": "^8.3.2"
   },

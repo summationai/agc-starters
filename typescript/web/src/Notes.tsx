@@ -4,8 +4,8 @@ import { type FormEvent, useEffect, useState } from 'react';
 import { AgentBadge } from './Agents.tsx';
 import { api, type Note, type User } from './api.ts';
 
-export function Notes() {
-  const [user, setUser] = useState<User | null | undefined>(undefined);
+export function Notes({ prerendered = false }: { prerendered?: boolean }) {
+  const [user, setUser] = useState<User | null | undefined>(prerendered ? null : undefined);
   const [app, setApp] = useState('');
   const [notes, setNotes] = useState<Note[]>([]);
   const [error, setError] = useState('');

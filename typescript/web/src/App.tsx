@@ -11,16 +11,17 @@ const STACKS = {
 } as const;
 const PROMPT = 'Turn this into [WHAT YOUR APP DOES]. People should be able to [THE FIRST THING THEY DO].';
 
-export function App() {
+export function App({ prerendered = false }: { prerendered?: boolean }) {
   const [facts, setFacts] = useState<Facts | null>(null);
   const [now, setNow] = useState(() => Date.now());
-  const [moving] = useState(() => !matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const [moving, setMoving] = useState(() => !prerendered && !matchMedia('(prefers-reduced-motion: reduce)').matches);
   useEffect(() => {
+    setMoving(!matchMedia('(prefers-reduced-motion: reduce)').matches);
     void api.welcome().then((r) => setFacts(r.data));
     const tick = setInterval(() => setNow(Date.now()), 10_000);
     return () => clearInterval(tick);
   }, []);
-  return <Welcome facts={facts} here={location.host} now={now} moving={moving} />;
+  return <Welcome facts={facts} here={facts ? location.host : ''} now={now} moving={moving} />;
 }
 
 const host = (url: string) => new URL(url).host;

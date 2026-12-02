@@ -3,6 +3,7 @@
 import asyncio
 import os
 import re
+import tomllib
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -12,7 +13,7 @@ from urllib.parse import urlsplit
 import psycopg
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StringConstraints
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -23,9 +24,13 @@ from .auth import signed_in, via_of
 from .db import pool, tx, warm_pool
 from .env import ON_MIRROR
 from .jobs import run_now
+from .pages import serve_page
 from .welcome import welcome as welcome_facts
 
 UI = Path("web/dist")
+_manifest = tomllib.loads(Path("agentcloud.toml").read_text())
+_provider = _manifest.get("auth", {}).get("provider")
+_ai_train = _manifest.get("discovery", {}).get("ai_train") is True
 
 
 @asynccontextmanager
@@ -207,26 +212,15 @@ async def bad_request(_: Request, e: RequestValidationError) -> Response:
     return JSONResponse({"error": {"code": "bad_request", "message": f"{field}: {first['msg']}" if field else first["msg"]}}, 400)
 
 
-# The UI: its built files, and any other path is a page of it (it routes on the client).
+# The built UI is mounted after the app's own API and sign-in routes.
 if UI.is_dir():
     app.mount("/assets", StaticFiles(directory=UI / "assets"), name="assets")
 
 
-# PROC-2: an admin-looking path (agent.cloud's review files admin-route-answers for one that answers 2xx) is no page until
-# the app adds one: a route above this one, or, for a UI page there, its name taken out of this list (and an admin guard
-# on its API).
-NOT_PAGES = re.compile(r"^(admin|internal|debug|_debug|manage|dashboard)(/|$)", re.IGNORECASE)
-
-
 @app.get("/{path:path}", include_in_schema=False)
-def page(path: str) -> Response:
+def page(request: Request, path: str) -> Response:
     if path.startswith("api/") or path == "api":
         raise HTTPException(404, "No such API route.")
-    file = UI / path
-    if path and file.is_file() and UI.resolve() in file.resolve().parents:
-        return FileResponse(file)
-    if NOT_PAGES.match(path):
-        return JSONResponse({"error": {"code": "not_found", "message": "No such page."}}, 404)
-    if not (UI / "index.html").is_file():
-        return JSONResponse({"error": {"code": "no_ui", "message": "The UI isn't built: run npm run build."}}, 404)
-    return FileResponse(UI / "index.html", media_type="text/html")
+    runtime_provider = os.environ.get("AGC_AUTH_PROVIDER")
+    provider = "edge" if "edge" in (runtime_provider, _provider) else "none" if runtime_provider == "none" else _provider
+    return serve_page(request, UI, path, provider, ai_train=_ai_train)

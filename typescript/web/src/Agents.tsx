@@ -7,19 +7,18 @@ import { agents, type AgentsView, type Approval, type Connection, type Consent }
 const HIDDEN = 'agc-agent-badge-hidden';
 const hidden = () => { try { return localStorage.getItem(HIDDEN) === '1'; } catch { return false; } };
 
-export function AgentsPage() {
-  const path = location.pathname.replace(/\/+$/, '');
-  const page = path === '/agents/consent' ? <ConsentPage /> : path.startsWith('/agents/approve/') ? <ApprovePage id={path.slice('/agents/approve/'.length)} /> : <Overview />;
+export function AgentsPage({ path, prerendered }: { path: string; prerendered: boolean }) {
+  const page = path === '/agents/consent' ? <ConsentPage prerendered={prerendered} /> : path.startsWith('/agents/approve/') ? <ApprovePage id={path.slice('/agents/approve/'.length)} prerendered={prerendered} /> : <Overview prerendered={prerendered} />;
   return <main className="wrap agents-page">{page}</main>;
 }
 
-function Overview() {
+function Overview({ prerendered }: { prerendered: boolean }) {
   const [view, setView] = useState<AgentsView | null | undefined>(undefined);
   const [copied, setCopied] = useState(false);
   const [error, setError] = useState('');
   const load = () => void agents.view().then((r) => setView(r.data));
   useEffect(load, []);
-  if (view === undefined) return null;
+  if (view === undefined && !prerendered) return null;
   if (!view) return <section className="signin"><h1 className="title">Use this app with your agent</h1><p>Sign in to connect your agent and see what it does.</p><a className="btn btn-cream" href="/auth/sign-in?return_to=/agents">Sign in</a></section>;
   const act = (p: Promise<{ error?: string }>) => void p.then((r) => { setError(r.error ?? ''); load(); });
   const copy = () => void navigator.clipboard?.writeText(view.mcp_url).then(() => setCopied(true));
@@ -81,14 +80,14 @@ function Connections({ list, onRevoke, empty }: { list: Connection[]; onRevoke: 
   );
 }
 
-function ConsentPage() {
-  const request = new URLSearchParams(location.search).get('request') ?? '';
+function ConsentPage({ prerendered }: { prerendered: boolean }) {
+  const request = typeof location === 'undefined' ? '' : new URLSearchParams(location.search).get('request') ?? '';
   const [ask, setAsk] = useState<Consent | null | undefined>(undefined);
   const [scope, setScope] = useState<'read' | 'act'>('read');
   const [error, setError] = useState('');
   useEffect(() => void agents.consent(request).then((r) => { setAsk(r.data); setError(r.error ?? ''); }), [request]);
   const decide = (allow: boolean) => void agents.decide(request, allow, scope).then((r) => { if (r.data) location.href = r.data.redirect; else setError(r.error ?? 'That didn’t work. Start again from your agent.'); });
-  if (ask === undefined) return null;
+  if (ask === undefined) return prerendered ? <h1 className="title">Connect your agent</h1> : null;
   if (!ask) return <p className="error" role="alert">{error}</p>;
   return (
     <section className="card consent">
@@ -105,12 +104,12 @@ function ConsentPage() {
   );
 }
 
-function ApprovePage({ id }: { id: string }) {
+function ApprovePage({ id, prerendered }: { id: string; prerendered: boolean }) {
   const [a, setA] = useState<Approval | null | undefined>(undefined);
   const [error, setError] = useState('');
   const load = () => void agents.approval(id).then((r) => { setA(r.data); setError(r.error ?? ''); });
   useEffect(load, [id]);
-  if (a === undefined) return null;
+  if (a === undefined) return prerendered ? <h1 className="title">Approve an agent action</h1> : null;
   if (!a) return <section className="signin"><p className="error" role="alert">{error}</p><a className="btn btn-cream" href={`/auth/sign-in?return_to=/agents/approve/${id}`}>Sign in</a></section>;
   const answer = (approve: boolean) => void agents.answer(id, approve).then((r) => (r.error ? setError(r.error) : load()));
   return (
