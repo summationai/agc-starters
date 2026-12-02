@@ -73,6 +73,13 @@ test('each broken copy fails the rule it breaks', async () => {
   assert.equal(outcome('LINT:agents-md', await broken((d) => writeFileSync(join(d, 'AGENTS.md'), readFileSync(join(GOOD, 'AGENTS.md'), 'utf8').replace(/## Say what you're doing\n\n[^\n]*\n/, '')))), 'fail', 'DOC-4: no word on agc now');
   assert.equal(outcome('LINT:agents-md', await broken((d) => writeFileSync(join(d, 'AGENTS.md'), readFileSync(join(GOOD, 'AGENTS.md'), 'utf8').replace(/- \*\*A foreign key:\*\*[^\n]*\n/, '')))), 'fail', 'DOC-5: no word on indexing foreign keys');
   assert.equal(outcome('LINT:agents-md', await broken((d) => writeFileSync(join(d, 'AGENTS.md'), readFileSync(join(GOOD, 'AGENTS.md'), 'utf8').replace(', "No index on <table>(<columns>)"', '')))), 'fail', 'DOC-5: the finding\u2019s title left out');
+  for (const clause of ['valid ', ' with no `WHERE`', 'led by ', ' in order', ' as key columns', ', not `INCLUDE` columns']) {
+    const s = await broken((d) => {
+      const guide = join(d, 'AGENTS.md');
+      writeFileSync(guide, readFileSync(guide, 'utf8').replace(/^- \*\*A foreign key:\*\*.*$/m, (line) => line.replace(clause, '')));
+    });
+    assert.equal(lint['LINT:agents-md']!(s).evidence, 'AGENTS.md doesn’t explain which indexes cover foreign keys (DOC-5)', `DOC-5: omission of ${clause.trim()}`);
+  }
   assert.equal(outcome('LINT:agents-md', await broken((d) => writeFileSync(join(d, 'AGENTS.md'), readFileSync(join(GOOD, 'AGENTS.md'), 'utf8').replace(/ A table that links two others needs one for each:[^.]*\./, '')))), 'fail', 'DOC-5: no word on a link table\u2019s second key');
   assert.equal(outcome('LINT:agents-md', await broken((d) => writeFileSync(join(d, 'AGENTS.md'), readFileSync(join(GOOD, 'AGENTS.md'), 'utf8').replace(/- \*\*A primary key on every table:\*\*[^\n]*\n/, '')))), 'fail', 'DOC-6: no word on primary keys');
   assert.equal(outcome('LINT:agents-md', await broken((d) => writeFileSync(join(d, 'AGENTS.md'), readFileSync(join(GOOD, 'AGENTS.md'), 'utf8').replace(', "Table <name> has no primary key"', '')))), 'fail', 'DOC-6: the finding\u2019s title left out');
