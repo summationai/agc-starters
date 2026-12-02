@@ -57,6 +57,10 @@ export async function checkPages(base: string, mode: 'signin' | 'none' | 'edge' 
   };
   const titles = new Set<string>();
   const descriptions = new Set<string>();
+  const agents = await get('/agents.md');
+  const documentation = agents.status === 200 ? '/agents.md' : '/llms.txt';
+  if (agents.status === 200) assert.match(agents.type, /^text\/markdown\b/);
+  else assert.equal(agents.status, 404);
   for (const [path, title] of routes) {
     const page = await get(path);
     const md = await get(path, 'text/markdown');
@@ -91,7 +95,9 @@ export async function checkPages(base: string, mode: 'signin' | 'none' | 'edge' 
       assert.match(alt.type, /^text\/markdown\b/);
       assert.equal(alt.body, md.body);
       assert.match(page.body, /<div id="root" data-prerendered>/);
-      assert.match(page.body, /<head>[\s\S]*name="agent:instructions" content="\/llms\.txt"[\s\S]*name="agent:documentation" content="\/(llms\.txt|agents\.md)"[\s\S]*<\/head>/);
+      const discoveryHead = page.body.match(/<head>[\s\S]*?<\/head>/)?.[0] ?? '';
+      assert.ok(discoveryHead.includes('name="agent:instructions" content="/llms.txt"'), path);
+      assert.ok(discoveryHead.includes(`name="agent:documentation" content="${documentation}"`), path);
       assert.equal(md.status, 200, path);
       assert.match(md.type, /^text\/markdown\b/, path);
       assert.ok(md.body.includes(`# ${title}`), path);
@@ -152,7 +158,7 @@ export async function checkPages(base: string, mode: 'signin' | 'none' | 'edge' 
   assert.match(robots.type, /^text\/plain\b/);
   if (mode === 'edge' || mode === 'preview') {
     assert.equal(robots.body, 'User-agent: *\nDisallow: /\n');
-    for (const r of [sitemap, llms, await get('/agents.md'), await get('/%6clms.txt')]) assert.equal(r.status, 404);
+    for (const r of [sitemap, llms, agents, await get('/%6clms.txt')]) assert.equal(r.status, 404);
   } else {
     assert.equal(sitemap.status, 200);
     assert.match(sitemap.type, /^application\/xml\b/);
@@ -165,9 +171,6 @@ export async function checkPages(base: string, mode: 'signin' | 'none' | 'edge' 
     for (const path of ['/agents/consent', '/agents/approve/', ...transactionalHandlers.map(([path]) => path)]) {
       for (const discovery of [sitemap, llms]) assert.ok(!discovery.body.includes(path), `${path} is not listed`);
     }
-    const agents = await get('/agents.md');
-    assert.equal(agents.status, 200);
-    assert.match(agents.type, /^text\/markdown\b/);
     const image = '/images/conformance.svg';
     const imageResponse = await get(image);
     assert.equal(imageResponse.status, 200, image);

@@ -163,7 +163,6 @@ export class Env {
       const images = join(ctx, 'web/public/images');
       mkdirSync(images, { recursive: true });
       writeFileSync(join(images, 'conformance.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>\n');
-      writeFileSync(join(ctx, 'web/public/agents.md'), '# Agent documentation\n');
     }
     writeFileSync(join(ctx, 'Dockerfile'), dockerfileFor(this.stack.language, this.stack.app.web.command, hasUi));
     this.image = `agc-conf-${this.stack.language}-${this.id}`;
