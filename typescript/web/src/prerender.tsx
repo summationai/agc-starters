@@ -1,9 +1,10 @@
 // WEB-1 to WEB-3: this module runs during npm run build, never in the app process or the browser.
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { join, relative, sep } from 'node:path';
 import { renderToString } from 'react-dom/server';
 import { parse } from 'smol-toml';
 import Turndown from 'turndown';
-import { NotFound, pages } from './pages.tsx';
+import { NotFound, pageFor, pages } from './pages.tsx';
 
 const dist = 'web/dist';
 const index = readFileSync(`${dist}/index.html`, 'utf8');
@@ -30,12 +31,28 @@ const rendered = pages.map(({ Page, description, ...page }) => {
     html: html(body, head).replace(/<title>[^<]*<\/title>/, () => `<title>${title}</title>`), markdown: transactional ? '' : `${markdown.turndown(body)}\n` };
 });
 
+// WEB-3: list real Vite output, including files copied from web/public, not arbitrary URL prefixes.
+const discoveryFiles = ['/robots.txt', '/sitemap.xml', '/llms.txt', ...(agents !== null ? ['/agents.md'] : [])];
+const staticPaths = readdirSync(dist, { recursive: true, withFileTypes: true })
+  .filter((entry) => entry.isFile())
+  .map((entry) => '/' + relative(dist, join(entry.parentPath, entry.name)).split(sep).join('/'))
+  .filter((path) =>
+    !['/index.html', '/.pages.json'].includes(path)
+    && !/^\/(?:\.prerender|\.vite|api|auth|mcp|oauth)(?:\/|$)/.test(path)
+    && !path.startsWith('/.well-known/oauth-') && !pageFor(path),
+  )
+  .map((path) => path.split('/').map(encodeURIComponent).join('/').replaceAll('*', '%2A'))
+  .sort();
+const fileRules = [...new Set([...discoveryFiles, '/favicon.ico', '/apple-touch-icon.png', ...staticPaths])]
+  .map((path) => `Allow: ${path}$\n`).join('') + 'Allow: /.agc/brand/*\n';
+
 function discovery(publicPages: typeof rendered) {
+  if (publicPages.length === 0) return null;
   const concrete = publicPages.filter(({ path }) => !path.endsWith('/*'));
   return {
     robots: 'User-agent: *\nContent-Signal: search=yes, ai-input=yes, ai-train=__AI_TRAIN__\n'
       + publicPages.map(({ path }) => path.endsWith('/*') ? `Allow: ${path}\n` : `Allow: ${path}$\nAllow: ${path}?format=markdown$\n`).join('')
-      + 'Disallow: /\nSitemap: __APP_ORIGIN__/sitemap.xml\n',
+      + fileRules + 'Disallow: /\nSitemap: __APP_ORIGIN__/sitemap.xml\n',
     sitemap: `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${concrete.map(({ path, lastmod }) => `<url><loc>__APP_ORIGIN__${escape(encodeURI(path))}</loc><lastmod>${lastmod}</lastmod></url>`).join('\n')}\n</urlset>\n`,
     llms: `# ${app.name}\n\n${typeof summary === 'string' ? `> ${summary.trim().replace(/\s+/g, ' ')}\n\n` : ''}## Pages\n\n${concrete.map(({ path, title }) => `- [${title}](${path})`).join('\n')}\n`,
   };
