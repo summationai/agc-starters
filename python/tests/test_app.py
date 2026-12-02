@@ -60,7 +60,7 @@ def test_unknown_api_paths_answer_json_404() -> None:
 
 
 @pytest.mark.parametrize("provider", [None, "none", "edge"])
-def test_web_1_to_4_page_visibility_negotiation_and_404s(monkeypatch: pytest.MonkeyPatch, tmp_path: Any, provider: str | None) -> None:
+def test_web_1_to_4_and_app_14_pages(monkeypatch: pytest.MonkeyPatch, tmp_path: Any, provider: str | None) -> None:
     shell = '<div id="root"></div>'
     (tmp_path / "index.html").write_text(shell)
     (tmp_path / "robots.txt").write_text("custom robots")
@@ -68,7 +68,13 @@ def test_web_1_to_4_page_visibility_negotiation_and_404s(monkeypatch: pytest.Mon
     generated = {"robots": "public robots", "sitemap": "public sitemap", "llms": "public llms"}
     bundle = {
         "pages": [
-            {"path": "/", "anonymous": True, "transactional": False, "html": "<h1>Welcome</h1>", "markdown": "# Welcome"},
+            {
+                "path": "/",
+                "anonymous": True,
+                "transactional": False,
+                "html": "<html><head></head><body><h1>Welcome</h1></body></html>",
+                "markdown": "# Welcome",
+            },
             {"path": "/notes", "anonymous": False, "transactional": False, "html": "<h1>Your notes</h1>", "markdown": "# Your notes"},
         ],
         "notFound": "<h1>Page not found</h1>",
@@ -85,6 +91,25 @@ def test_web_1_to_4_page_visibility_negotiation_and_404s(monkeypatch: pytest.Mon
         assert r.headers.get("vary") == ("Accept" if public else None), path
     assert client.get("/robots.txt").text == ("User-agent: *\nDisallow: /\n" if provider == "edge" else "custom robots")
     assert client.get("/%6clms.txt").status_code == (404 if provider == "edge" else 200)
+    if provider is None:
+
+        def head(url: httpx.URL, *, follow_redirects: bool, timeout: float) -> httpx.Response:
+            assert not follow_redirects and timeout == 1
+            assert not url.userinfo
+            assert url.path == "/.agc/brand/preview.png"
+            if url.host == "brand.example.test":
+                return httpx.Response(200, headers={"content-type": "image/png"})
+            assert url.host == "no-brand.example.test"
+            return httpx.Response(404)
+
+        monkeypatch.setattr(httpx, "head", head)
+        monkeypatch.setenv("AGENTCLOUD_APP_URL", "https://fixture-user:fixture-pass@brand.example.test")
+        html = client.get("/").text
+        assert '<head><meta property="og:image" content="https://brand.example.test/.agc/brand/preview.png">' in html
+        assert 'name="twitter:image"' in html
+        assert 'name="twitter:card" content="summary_large_image"' in html
+        monkeypatch.setenv("AGENTCLOUD_APP_URL", "https://fixture-user:fixture-pass@no-brand.example.test")
+        assert not re.search(r"og:image|twitter:image|twitter:card", client.get("/").text)
     admin_paths = ["/admin", "/internal", "/debug", "/_debug", "/manage", "/dashboard", "/dashboard/x", "/Admin/"]
     for path in [*admin_paths, "/notes/x/deep", "/%2epages.json"]:
         r = client.get(path)
