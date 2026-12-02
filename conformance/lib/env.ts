@@ -17,6 +17,7 @@ import type { Stack } from './stack.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const PLATFORM = 'http://platform:8099';
+export const PLATFORM_NO_BRAND = 'http://platform-no-brand:8099';
 export const AUTH_TOKEN = 'agca_conformance';
 export const EMAIL_TOKEN = 'agce_conformance';
 
@@ -111,7 +112,7 @@ export class Env {
       + '-c log_statement=all -c log_connections=on']); // every statement, timestamped: how JOB-4\'s polling is timed
     const fp = `platform-${this.id}`;
     this.containers.push(fp);
-    await this.docker(['run', '-d', '--name', fp, '--network', this.net, '--network-alias', 'platform', '-p', '127.0.0.1::8099',
+    await this.docker(['run', '-d', '--name', fp, '--network', this.net, '--network-alias', 'platform', '--network-alias', 'platform-no-brand', '-p', '127.0.0.1::8099',
       '-v', `${join(HERE, '..', 'platform')}:/fp:ro`, '-e', 'PORT=8099', '-e', `AUTH_TOKEN=${AUTH_TOKEN}`, '-e', `EMAIL_TOKEN=${EMAIL_TOKEN}`,
       'node:24-slim', 'node', '/fp/server.ts']);
     this.dbPort = await this.publishedPort(db, 5432);

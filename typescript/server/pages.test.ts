@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { Hono } from 'hono';
 import { servePages } from './pages.ts';
 
-test('WEB-1 to WEB-4: anonymous routes, Markdown, overrides and 404s', async (t) => {
+test('WEB-1 to WEB-4, APP-14: anonymous routes, Markdown, preview metadata, overrides and 404s', async (t) => {
   const root = mkdtempSync(join(tmpdir(), 'starter-pages-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   writeFileSync(join(root, 'index.html'), '<div id="root"></div>');
@@ -14,10 +14,16 @@ test('WEB-1 to WEB-4: anonymous routes, Markdown, overrides and 404s', async (t)
   writeFileSync(join(root, 'llms.txt'), 'custom llms');
   const generated = { robots: 'public robots', sitemap: 'public sitemap', llms: 'public llms' };
   writeFileSync(join(root, '.pages.json'), JSON.stringify({
-    pages: [{ path: '/', anonymous: true, html: '<h1>Welcome</h1>', markdown: '# Welcome' },
-      { path: '/notes', anonymous: false, html: '<h1>Your notes</h1>', markdown: '# Your notes' }],
+    pages: [{ path: '/', anonymous: true, transactional: false, html: '<html><head></head><body><h1>Welcome</h1></body></html>', markdown: '# Welcome' },
+      { path: '/notes', anonymous: false, transactional: false, html: '<h1>Your notes</h1>', markdown: '# Your notes' }],
     notFound: '<h1>Page not found</h1>', anonymous: generated, all: generated, agents: null,
   }));
+  const previous = process.env.AGENTCLOUD_APP_URL;
+  t.after(() => {
+    if (previous === undefined) delete process.env.AGENTCLOUD_APP_URL;
+    else process.env.AGENTCLOUD_APP_URL = previous;
+  });
+  delete process.env.AGENTCLOUD_APP_URL;
   const headers = { accept: 'text/markdown' };
   for (const provider of [undefined, 'none', 'edge']) {
     const app = new Hono();
@@ -37,5 +43,26 @@ test('WEB-1 to WEB-4: anonymous routes, Markdown, overrides and 404s', async (t)
       assert.equal(await missing.text(), '<h1>Page not found</h1>', path);
     }
     assert.deepEqual(await (await app.request('/api/missing')).json(), { error: 'not found' });
+  }
+
+  t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
+    assert.equal(init.method, 'HEAD');
+    assert.equal(init.redirect, 'manual');
+    const present = url.hostname === 'brand.example.test';
+    assert.equal(url.href, `https://${present ? 'brand' : 'no-brand'}.example.test/.agc/brand/preview.png`);
+    return new Response(null, present ? { headers: { 'content-type': 'image/png' } } : { status: 404 });
+  });
+  for (const host of ['brand', 'no-brand']) {
+    process.env.AGENTCLOUD_APP_URL = `https://fixture-user:fixture-pass@${host}.example.test`;
+    const app = new Hono();
+    servePages(app, root, undefined);
+    const html = await (await app.request('/')).text();
+    if (host === 'brand') {
+      assert.match(html, /<head><meta property="og:image" content="https:\/\/brand\.example\.test\/\.agc\/brand\/preview\.png">/);
+      assert.match(html, /name="twitter:image"/);
+      assert.match(html, /name="twitter:card" content="summary_large_image"/);
+    } else {
+      assert.doesNotMatch(html, /og:image|twitter:image|twitter:card/);
+    }
   }
 });

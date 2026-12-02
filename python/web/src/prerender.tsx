@@ -22,11 +22,12 @@ const rendered = pages.map(({ Page, description, ...page }) => {
   const body = renderToString(<Page path={page.path} prerendered />);
   const title = escape(`${page.title} | ${app.name}`);
   const desc = escape(description);
-  const head = `${tags}<meta name="description" content="${desc}"><link rel="canonical" href="__PAGE_URL__">`
+  const transactional = 'transactional' in page;
+  const head = `${transactional ? '' : tags}<meta name="description" content="${desc}"><link rel="canonical" href="__PAGE_URL__">`
     + `<meta property="og:title" content="${title}"><meta property="og:description" content="${desc}">`
     + '<meta property="og:url" content="__PAGE_URL__"><meta property="og:type" content="website">';
-  return { ...page,
-    html: html(body, head).replace(/<title>[^<]*<\/title>/, () => `<title>${title}</title>`), markdown: `${markdown.turndown(body)}\n` };
+  return { ...page, transactional,
+    html: html(body, head).replace(/<title>[^<]*<\/title>/, () => `<title>${title}</title>`), markdown: transactional ? '' : `${markdown.turndown(body)}\n` };
 });
 
 function discovery(publicPages: typeof rendered) {
@@ -41,11 +42,12 @@ function discovery(publicPages: typeof rendered) {
 }
 
 // Keep the intermediate representations out of the browser bundle and never serve this file as an asset.
+const content = rendered.filter(({ transactional }) => !transactional);
 writeFileSync(`${dist}/.pages.json`, JSON.stringify({
   pages: rendered,
   notFound: html(renderToString(<NotFound />)),
-  anonymous: discovery(rendered.filter(({ anonymous }) => anonymous)),
-  all: discovery(rendered),
+  anonymous: discovery(content.filter(({ anonymous }) => anonymous)),
+  all: discovery(content),
   agents,
 }));
 rmSync(`${dist}/.prerender`, { recursive: true });
