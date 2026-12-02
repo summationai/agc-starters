@@ -46,6 +46,17 @@ test('RFR-10: both starter guides name no-checks and how to avoid it after a mig
   }
 });
 
+test('DOC-8, RFR-10: both starter guides explain how to avoid idle-copy even when work never shipped', () => {
+  for (const stack of ['typescript', 'python']) {
+    const guide = readFileSync(join(import.meta.dirname, '../..', stack, 'AGENTS.md'), 'utf8');
+    const line = guide.split('\n').find((l) => l.includes('`idle-copy`, "Copy <name> has been idle for over a week"'));
+    assert.ok(line, `${stack}: missing the idle-copy rule and its review title`);
+    assert.match(line, /`agc down <name> --delete`/);
+    assert.match(line, /Before leaving or handing off the app, even if nothing shipped, run `agc status`/);
+    assert.match(line, /Delete only copies you're responsible for and have confirmed nobody needs/);
+  }
+});
+
 test('each broken copy fails the rule it breaks', async () => {
   assert.equal(outcome('LINT:seed', await broken((d) => rmSync(join(d, 'seed.sql')))), 'fail', 'seed declared but missing');
   assert.equal(outcome('LINT:seed', await broken((d) => writeFileSync(join(d, 'seed.sql'), readFileSync(join(GOOD, 'seed.sql'), 'utf8').replace(/ON CONFLICT DO NOTHING;\s*$/, ';')))), 'fail', 'an insert without ON CONFLICT');
