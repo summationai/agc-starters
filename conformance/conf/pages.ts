@@ -161,7 +161,9 @@ export async function publicPages(env: Env, web: Container): Promise<TestResult>
   try {
     // The default test server has no canonical origin set, so use the request origin for its generated sitemap.
     await checkPages(env.base(web), 'signin');
-    await checkPages(await start('web-no-auth', appEnv, [mount]), 'none', PLATFORM, 'yes', `${PLATFORM}/.agc/brand/preview.png`);
+    const preview = `${PLATFORM}/.agc/brand/preview.png`;
+    await checkPages(await start('web-signin-with-preview', appEnv, []), 'signin', PLATFORM, 'no', preview);
+    await checkPages(await start('web-no-auth', appEnv, [mount]), 'none', PLATFORM, 'yes', preview);
     // The second fake platform hostname answers 404 for exactly the same image path.
     await checkPages(await start('web-no-image', { ...appEnv, AGENTCLOUD_APP_URL: PLATFORM_NO_BRAND }, [mount]), 'none', PLATFORM_NO_BRAND, 'yes');
     const overrides = ['robots.txt', 'sitemap.xml', 'llms.txt'].map((f) => `${robots}:/app/web/dist/${f}:ro`);
