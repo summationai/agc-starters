@@ -21,7 +21,7 @@ const transactionalHandlers = [
 ] as const;
 const imageTags = /(?:property|name)="(?:og:image|twitter:image|twitter:card)"/;
 
-// RFC 9309 matching for ASCII URL targets using the default (*) user-agent group(s).
+// RFC 9309 path matching for ASCII URL targets in the default (*) user-agent group.
 export function robotsAllows(robots: string, target: string): boolean {
   let longest = -1;
   let allowed = true;
@@ -30,7 +30,7 @@ export function robotsAllows(robots: string, target: string): boolean {
   for (const [, field, pattern] of robots.matchAll(/^(User-agent|Allow|Disallow):[^\S\n]*([^#\s]+)?/gim)) {
     const directive = field.toLowerCase();
     if (directive === 'user-agent') {
-      if (sawRule) wildcard = false;
+      if (sawRule && wildcard) break;
       wildcard ||= pattern === '*';
       sawRule = false;
       continue;
