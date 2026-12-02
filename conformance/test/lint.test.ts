@@ -24,6 +24,16 @@ const outcome = (name: string, s: Awaited<ReturnType<typeof readStack>>, rule?: 
   return rule ? (r.perRule?.[rule] ?? r).outcome : r.outcome;
 };
 
+test('DOC-17, RFR-10: both shipped guides name server-errors and say to validate the decoded JSON shape', () => {
+  for (const stack of ['typescript', 'python']) {
+    const guide = readFileSync(join(import.meta.dirname, '../..', stack, 'AGENTS.md'), 'utf8');
+    const line = guide.split('\n').find((l) => l.includes('`server-errors`, "Requests fail with server errors, most on <METHOD> <path>"'));
+    assert.ok(line, `${stack}: missing the review rule and title`);
+    assert.match(line, /Validate the decoded JSON shape before using its fields/);
+    assert.match(line, /reject `null` with 400 when the route requires an object or array/);
+  }
+});
+
 test('the fixture passes every lint rule', async () => {
   const s = await readStack(GOOD);
   for (const [name, check] of Object.entries(lint)) {
