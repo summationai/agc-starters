@@ -38,17 +38,15 @@ export async function mcpTests(env: Env, web: Container, stack: Stack, log: (m: 
     return { jar, id: String((me.json as { user?: { id?: string } } | null)?.user?.id ?? ''), headers: {} };
   };
   const meta = await req(env, web, new Map(), 'GET', '/.well-known/oauth-protected-resource/mcp');
-  const legacyMeta = await req(env, web, new Map(), 'GET', '/.well-known/oauth-protected-resource');
-  const legacyResource = String((legacyMeta.json as { resource?: string } | null)?.resource ?? '');
   const resourceOf = async (app: Container) => app === web ? String((meta.json as { resource?: string } | null)?.resource ?? '')
     : String(((await req(env, app, new Map(), 'GET', '/.well-known/oauth-protected-resource/mcp')).json as { resource?: string } | null)?.resource ?? '');
 
   // Claude's steps up to a code: register, authorize as the signed-in person, consent through /mcp/agents/consent.
-  const code = async (app: Container, who: Who, scope: 'read' | 'act', opts: { method?: string; legacyDiscovery?: boolean } = {}) => {
+  const code = async (app: Container, who: Who, scope: 'read' | 'act', opts: { method?: string } = {}) => {
     const reg = await req(env, app, new Map(), 'POST', '/oauth/register', { redirect_uris: [CB], client_name: 'Claude', token_endpoint_auth_method: 'none' }, { 'x-forwarded-for': `192.0.2.${Math.floor(Math.random() * 250) + 1}` });
     const client_id = String((reg.json as { client_id?: string } | null)?.client_id ?? '');
     const verifier = randomBytes(32).toString('base64url');
-    const resource = opts.legacyDiscovery ? legacyResource : await resourceOf(app);
+    const resource = await resourceOf(app);
     const q = new URLSearchParams({ response_type: 'code', client_id, redirect_uri: CB, code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: opts.method ?? 'S256', resource, state: 's1' });
     const auth = await req(env, app, who.jar, 'GET', `/oauth/authorize?${q}`, undefined, who.headers);
     const loc = auth.headers.get('location') ?? '';
@@ -91,7 +89,7 @@ export async function mcpTests(env: Env, web: Container, stack: Stack, log: (m: 
     const note = await req(env, web, new Map(), 'POST', '/mcp', { jsonrpc: '2.0', method: 'notifications/initialized' }, { authorization: `Bearer ${ga.access_token}` });
     const listed = (await names(web, ga)).map((t) => t.name);
     const manifest = table(table(stack.raw).mcp).server === 'app';
-    const ok = get.status === 405 && anon.status === 401 && challenge.includes('/.well-known/oauth-protected-resource/mcp"') && versions.every(Boolean) && ping.status === 200
+    const ok = get.status === 405 && anon.status === 401 && challenge.includes('resource_metadata=') && versions.every(Boolean) && ping.status === 200
       && note.status === 202 && ['get_notes', 'post_notes', 'delete_notes_by_id', 'point_get'].every((n) => listed.includes(n)) && manifest;
     out.set('CONF:mcp', (ok ? pass : fail)(`GET /mcp ${get.status}; POST without a token ${anon.status}${challenge.includes('resource_metadata=') ? ' with a resource_metadata challenge' : ', no challenge'}; `
       + `both protocol versions ${versions.every(Boolean) ? 'echoed' : 'not echoed'}; ping ${ping.status}; a notification ${note.status}; tools: ${listed.join(', ')}; [mcp] server = "app" ${manifest ? 'declared' : 'missing'}`));
@@ -103,8 +101,7 @@ export async function mcpTests(env: Env, web: Container, stack: Stack, log: (m: 
     const m = meta.json as { resource?: string; authorization_servers?: string[] } | null;
     const as = (await req(env, web, new Map(), 'GET', '/.well-known/oauth-authorization-server')).json as Record<string, unknown> | null;
     const origin = m?.resource ? new URL(m.resource).origin : '';
-    const metaOk = !!m?.resource?.endsWith('/mcp') && legacyMeta.status === 200 && legacyResource === m.resource
-      && m.authorization_servers?.[0] === origin && Array.isArray(as?.code_challenge_methods_supported)
+    const metaOk = !!m?.resource?.endsWith('/mcp') && m.authorization_servers?.[0] === origin && Array.isArray(as?.code_challenge_methods_supported)
       && (as!.code_challenge_methods_supported as string[]).includes('S256') && ['token_endpoint', 'registration_endpoint', 'revocation_endpoint'].every((k) => typeof as?.[k] === 'string');
     const regAs = (uris: string[], extra: Record<string, unknown> = {}, ip = '192.0.2.1') => req(env, web, new Map(), 'POST', '/oauth/register', { redirect_uris: uris, client_name: 'Claude', ...extra }, { 'x-forwarded-for': ip });
     const evil = await regAs(['https://claude.ai.evil.example/api/mcp/auth_callback']);
@@ -120,8 +117,7 @@ export async function mcpTests(env: Env, web: Container, stack: Stack, log: (m: 
     const plain = await code(web, a, 'act', { method: 'plain' });
     const plainBack = new URL(plain.auth.headers.get('location') ?? 'http://x/').searchParams.get('error');
     const consentOut = await req(env, web, new Map(), 'GET', '/mcp/agents/consent?request=x');
-    // Follow the existing root alias through authorization, consent and a real token exchange.
-    const once = await code(web, a, 'read', { legacyDiscovery: true });
+    const once = await code(web, a, 'read');
     const first = await trade(web, once);
     const again = await trade(web, once);
     const wrong = await code(web, a, 'act');

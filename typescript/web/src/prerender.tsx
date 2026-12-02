@@ -1,5 +1,5 @@
 // WEB-1 to WEB-3: this module runs during npm run build, never in the app process or the browser.
-import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { renderToString } from 'react-dom/server';
 import { parse } from 'smol-toml';
 import Turndown from 'turndown';
@@ -18,14 +18,14 @@ const html = (body: string, head = '') => index
   .replace('</head>', () => `${head}</head>`);
 
 const escape = (s: string) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
-const rendered = pages.map(({ Page, description, source, ...page }) => {
+const rendered = pages.map(({ Page, description, ...page }) => {
   const body = renderToString(<Page path={page.path} prerendered />);
   const title = escape(`${page.title} | ${app.name}`);
   const desc = escape(description);
   const head = `${tags}<meta name="description" content="${desc}"><link rel="canonical" href="__PAGE_URL__">`
     + `<meta property="og:title" content="${title}"><meta property="og:description" content="${desc}">`
     + '<meta property="og:url" content="__PAGE_URL__"><meta property="og:type" content="website">';
-  return { ...page, lastmod: statSync(`web/src/${source}`).mtime.toISOString().slice(0, 10),
+  return { ...page,
     html: html(body, head).replace(/<title>[^<]*<\/title>/, () => `<title>${title}</title>`), markdown: `${markdown.turndown(body)}\n` };
 });
 
