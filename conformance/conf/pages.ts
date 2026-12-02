@@ -21,19 +21,30 @@ const transactionalHandlers = [
 ] as const;
 const imageTags = /(?:property|name)="(?:og:image|twitter:image|twitter:card)"/;
 
-// RFC 9309 matching for the generated single wildcard-agent group and its ASCII URL targets.
-function robotsAllows(robots: string, target: string): boolean {
+// RFC 9309 matching for ASCII URL targets using the default (*) user-agent group(s).
+export function robotsAllows(robots: string, target: string): boolean {
   let longest = -1;
   let allowed = true;
-  for (const [, directive, pattern] of robots.matchAll(/^(Allow|Disallow): (\S+)$/gm)) {
+  let wildcard = false;
+  let sawRule = false;
+  for (const [, field, pattern] of robots.matchAll(/^(User-agent|Allow|Disallow):[^\S\n]*([^#\s]+)?/gim)) {
+    const directive = field.toLowerCase();
+    if (directive === 'user-agent') {
+      if (sawRule) wildcard = false;
+      wildcard ||= pattern === '*';
+      sawRule = false;
+      continue;
+    }
+    sawRule = true;
+    if (!wildcard || !pattern) continue;
     const anchored = pattern.endsWith('$');
     const glob = anchored ? pattern.slice(0, -1) : pattern;
     const regex = glob.split('*').map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*');
     if (!new RegExp(`^${regex}${anchored ? '$' : ''}`).test(target)) continue;
-    const length = Buffer.byteLength(pattern);
-    if (length > longest || (length === longest && directive === 'Allow')) {
+    const length = Buffer.byteLength(glob.replaceAll('*', ''));
+    if (length > longest || (length === longest && directive === 'allow')) {
       longest = length;
-      allowed = directive === 'Allow';
+      allowed = directive === 'allow';
     }
   }
   return allowed;

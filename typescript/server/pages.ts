@@ -5,7 +5,7 @@ import { serveStatic } from '@hono/node-server/serve-static';
 
 export type Discovery = { robots: string; sitemap: string; llms: string };
 type Page = { path: string; anonymous: boolean; transactional: boolean; html: string; markdown: string };
-type Bundle = { pages: Page[]; notFound: string; anonymous: Discovery; all: Discovery; agents: string | null };
+type Bundle = { pages: Page[]; notFound: string; anonymous: Discovery | null; all: Discovery | null; agents: string | null };
 const withHead = (html: string, tags: string) => html.replace('</head>', () => `${tags}</head>`);
 const assets = '.pages.json';
 const robots = 'User-agent: *\nDisallow: /\n';

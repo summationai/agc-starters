@@ -30,8 +30,8 @@ class Page(TypedDict):
 class Bundle(TypedDict):
     pages: list[Page]
     notFound: str
-    anonymous: dict[str, str]
-    all: dict[str, str]
+    anonymous: dict[str, str] | None
+    all: dict[str, str] | None
     agents: str | None
 
 

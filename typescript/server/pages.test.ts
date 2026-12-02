@@ -13,11 +13,13 @@ test('WEB-1 to WEB-4, APP-14: anonymous routes, Markdown, preview metadata, over
   writeFileSync(join(root, 'robots.txt'), 'custom robots');
   writeFileSync(join(root, 'llms.txt'), 'custom llms');
   const generated = { robots: 'public robots', sitemap: 'public sitemap', llms: 'public llms' };
-  writeFileSync(join(root, '.pages.json'), JSON.stringify({
+  const bundlePath = join(root, '.pages.json');
+  const bundle = {
     pages: [{ path: '/', anonymous: true, transactional: false, html: '<html><head></head><body><h1>Welcome</h1></body></html>', markdown: '# Welcome' },
       { path: '/notes', anonymous: false, transactional: false, html: '<h1>Your notes</h1>', markdown: '# Your notes' }],
     notFound: '<h1>Page not found</h1>', anonymous: generated, all: generated, agents: null,
-  }));
+  };
+  writeFileSync(bundlePath, JSON.stringify(bundle));
   const previous = process.env.AGENTCLOUD_APP_URL;
   t.after(() => {
     if (previous === undefined) delete process.env.AGENTCLOUD_APP_URL;
@@ -65,4 +67,11 @@ test('WEB-1 to WEB-4, APP-14: anonymous routes, Markdown, preview metadata, over
       assert.doesNotMatch(html, /og:image|twitter:image|twitter:card/);
     }
   }
+
+  // WEB-3: An app with no anonymous pages must not publish discovery, even with overrides.
+  writeFileSync(bundlePath, JSON.stringify({ ...bundle, anonymous: null, pages: bundle.pages.map((page) => ({ ...page, anonymous: false })) }));
+  const privateApp = new Hono();
+  servePages(privateApp, root, undefined);
+  assert.equal(await (await privateApp.request('/robots.txt')).text(), 'User-agent: *\nDisallow: /\n');
+  for (const path of ['/llms.txt', '/sitemap.xml', '/agents.md']) assert.equal((await privateApp.request(path)).status, 404, path);
 });

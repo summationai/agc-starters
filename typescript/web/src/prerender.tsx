@@ -47,6 +47,7 @@ const fileRules = [...new Set([...discoveryFiles, '/favicon.ico', '/apple-touch-
   .map((path) => `Allow: ${path}$\n`).join('') + 'Allow: /.agc/brand/*\n';
 
 function discovery(publicPages: typeof rendered) {
+  if (publicPages.length === 0) return null;
   const concrete = publicPages.filter(({ path }) => !path.endsWith('/*'));
   return {
     robots: 'User-agent: *\nContent-Signal: search=yes, ai-input=yes, ai-train=__AI_TRAIN__\n'
