@@ -88,6 +88,9 @@ async def guard(request: Request, call_next: Callable[[Request], Awaitable[Respo
             log.error("request failed", exc=e, method=request.method, path=getattr(route, "path", "?"))
             response = JSONResponse({"error": {"code": "internal", "message": "Something went wrong."}}, 500)
     response.headers["X-Content-Type-Options"] = "nosniff"
+    # WEB-2: These transactional handlers return redirects or errors, not HTML heads.
+    if request.url.path in {"/auth/sign-in", "/auth/callback", "/auth/sign-out", "/oauth/authorize"}:
+        response.headers["X-Robots-Tag"] = "noindex"
     if response.headers.get("content-type", "").startswith("text/html"):
         response.headers["Content-Security-Policy"] = "frame-ancestors 'none'"
     return response

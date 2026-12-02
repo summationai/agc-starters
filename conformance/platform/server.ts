@@ -7,6 +7,7 @@
 //   GET  /auth/test/<t>/users/<uuid>              Bearer → { user }
 //   GET  /auth/test/<t>/codes/<code>              Bearer → { traded }: how the state probe tells
 //   POST /email/v1/messages                       {to, subject, text, key} + Bearer AGC_EMAIL_TOKEN; each key once
+//   HEAD /.agc/brand/preview.png                  preview headers, or 404 on the platform-no-brand host
 //   GET  /_fake/mail                              what was sent, for the suite (not part of agent.cloud)
 //   GET  /_fake/rechecks                          each GET users/<uuid>: its id and x-agc-session-start (the same)
 //   POST /_fake/users/<uuid>                      {status}: what GET users/<uuid> answers from now on (the same); a 3xx
@@ -77,6 +78,11 @@ const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', 'http://platform');
   const auth = new RegExp(`^/auth/test/${TICKET}/(authorize|token|users/([^/]+)|codes/([^/]+))$`).exec(url.pathname);
   try {
+    if (url.pathname === '/.agc/brand/preview.png' && req.method === 'HEAD') {
+      if (req.headers.host?.split(':')[0] === 'platform-no-brand') res.writeHead(404).end();
+      else res.writeHead(200, { 'content-type': 'image/png' }).end();
+      return;
+    }
     if (url.pathname === `/auth/test/${TICKET}/people` && req.method === 'GET') {
       if (!bearer(req, AUTH_TOKEN)) return error(res, 401, 'auth.token', 'That isn’t this app’s sign-in token.');
       const iss = url.searchParams.get('iss'), pid = url.searchParams.get('provider_id');

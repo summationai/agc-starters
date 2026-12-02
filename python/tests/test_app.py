@@ -68,8 +68,8 @@ def test_web_1_to_4_page_visibility_negotiation_and_404s(monkeypatch: pytest.Mon
     generated = {"robots": "public robots", "sitemap": "public sitemap", "llms": "public llms"}
     bundle = {
         "pages": [
-            {"path": "/", "anonymous": True, "html": "<h1>Welcome</h1>", "markdown": "# Welcome"},
-            {"path": "/notes", "anonymous": False, "html": "<h1>Your notes</h1>", "markdown": "# Your notes"},
+            {"path": "/", "anonymous": True, "transactional": False, "html": "<h1>Welcome</h1>", "markdown": "# Welcome"},
+            {"path": "/notes", "anonymous": False, "transactional": False, "html": "<h1>Your notes</h1>", "markdown": "# Your notes"},
         ],
         "notFound": "<h1>Page not found</h1>",
         "anonymous": generated,

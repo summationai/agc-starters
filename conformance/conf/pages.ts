@@ -3,19 +3,25 @@ import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse, stringify } from 'smol-toml';
-import type { Container, Env } from '../lib/env.ts';
+import { PLATFORM, PLATFORM_NO_BRAND, type Container, type Env } from '../lib/env.ts';
 import { fail, pass, type TestResult } from '../lib/report.ts';
 
 const routes = [
   ['/', 'This app is ready to build.'],
   ['/notes', 'Your notes'],
   ['/agents', 'Use this app with your agent'],
+] as const;
+const transactionalPages = [
   ['/agents/consent', 'Connect your agent'],
   ['/agents/approve/00000000-0000-4000-8000-000000000001', 'Approve an agent action'],
 ] as const;
-const site = 'https://starter.example.test';
+const transactionalHandlers = [
+  ['/auth/sign-in', 'GET', 302], ['/auth/callback', 'GET', 400],
+  ['/auth/sign-out', 'POST', 200], ['/oauth/authorize', 'GET', 400],
+] as const;
+const imageTags = /(?:property|name)="(?:og:image|twitter:image|twitter:card)"/;
 
-export async function checkPages(base: string, mode: 'signin' | 'none' | 'edge' | 'preview', origin = base, training = 'no') {
+export async function checkPages(base: string, mode: 'signin' | 'none' | 'edge' | 'preview', origin = base, training = 'no', preview?: string) {
   const get = async (path: string, accept = 'text/html') => {
     const r = await fetch(`${base}${path}`, { headers: { accept, ...(mode === 'preview' ? { 'x-agc-preview': 'private' } : {}) } });
     return { status: r.status, type: r.headers.get('content-type') ?? '', vary: r.headers.get('vary'), link: r.headers.get('link'), body: await r.text() };
@@ -40,6 +46,16 @@ export async function checkPages(base: string, mode: 'signin' | 'none' | 'edge' 
       for (const [name, value] of Object.entries({ title: pageTitle, description, url: origin + path, type: 'website' })) {
         assert.ok(page.body.includes(`<meta property="og:${name}" content="${value}">`));
       }
+      // APP-14: image metadata is in the served head, not inserted by browser code.
+      if (preview) {
+        const head = page.body.match(/<head>[\s\S]*?<\/head>/)?.[0] ?? '';
+        assert.ok(head.includes(`<meta property="og:image" content="${preview}">`), path);
+        assert.ok(head.includes(`<meta name="twitter:image" content="${preview}">`), path);
+        assert.ok(head.includes('<meta name="twitter:card" content="summary_large_image">'), path);
+      } else {
+        assert.doesNotMatch(page.body, imageTags, path);
+      }
+      assert.doesNotMatch(md.body, imageTags, path);
       assert.equal(page.link, `<${path}?format=markdown>; rel="alternate"; type="text/markdown"`);
       const alt = await get(`${path}?format=markdown`, '*/*');
       assert.equal(alt.status, 200);
@@ -55,11 +71,35 @@ export async function checkPages(base: string, mode: 'signin' | 'none' | 'edge' 
       assert.match((await get(path, 'text/markdown;q=0.5, text/html;q=0.9')).type, /^text\/html\b/);
     } else {
       assert.doesNotMatch(page.body, /<h1|data-prerendered|agent:(instructions|documentation)/, path);
+      assert.doesNotMatch(page.body, imageTags, path);
       assert.equal(md.body, page.body, path);
       assert.match(md.type, /^text\/html\b/, path);
       assert.equal(page.link, null);
       assert.match((await get(`${path}?format=markdown`)).type, /^text\/html\b/, path);
     }
+  }
+  // WEB-2: Opt out without changing the HTML view or the authentication handlers' browser behavior.
+  for (const [path, title] of transactionalPages) {
+    const page = await get(path);
+    assert.equal(page.status, 200, path);
+    assert.match(page.type, /^text\/html\b/, path);
+    assert.match(page.body, /<head>[\s\S]*?<meta name="robots" content="noindex">[\s\S]*?<\/head>/, path);
+    assert.doesNotMatch(page.body, imageTags, path);
+    if (mode === 'none') assert.match(page.body, new RegExp(`<h1[^>]*>${title}<`), path);
+    else assert.match(page.body, /<div id="root"><\/div>/, path);
+    for (const alternate of [page, await get(path, 'text/markdown'), await get(`${path}?format=markdown`)]) {
+      assert.equal(alternate.body, page.body, path);
+      assert.equal(alternate.link, null, path);
+      assert.equal(alternate.vary, null, path);
+    }
+  }
+  for (const [path, method, status] of transactionalHandlers) {
+    const r = await fetch(`${base}${path}?format=markdown`, {
+      method, redirect: 'manual', headers: { accept: 'text/markdown', 'content-type': 'application/json' },
+    });
+    assert.equal(r.status, status, path);
+    assert.equal(r.headers.get('x-robots-tag'), 'noindex', path);
+    assert.equal(r.headers.get('link'), null, path);
   }
   for (const path of ['/not-a-page', '/notes/unknown', '/agents/unknown', '/agents/approve/id/extra', '/.pages.json', '/%2epages.json']) {
     const missing = await get(path, 'text/markdown');
@@ -89,12 +129,14 @@ export async function checkPages(base: string, mode: 'signin' | 'none' | 'edge' 
     assert.match(sitemap.type, /^application\/xml\b/);
     assert.equal(llms.status, 200);
     assert.match(llms.type, /^text\/plain\b/);
-    const list = mode === 'signin' ? ['/'] : ['/', '/notes', '/agents', '/agents/consent'];
+    const list = mode === 'signin' ? ['/'] : routes.map(([path]) => path);
     assert.match(sitemap.body, /^<\?xml version="1\.0" encoding="UTF-8"\?>\n<urlset xmlns="http:\/\/www\.sitemaps\.org\/schemas\/sitemap\/0\.9">[\s\S]*<\/urlset>\n$/);
     assert.deepEqual([...sitemap.body.matchAll(/<url><loc>(.*?)<\/loc><lastmod>(\d{4}-\d{2}-\d{2})<\/lastmod><\/url>/g)].map((m) => m[1]), list.map((p) => origin + p));
     assert.deepEqual([...llms.body.matchAll(/^\s*- \[.*?\]\((.*?)\)$/gm)].map((m) => m[1]), list);
+    for (const path of ['/agents/consent', '/agents/approve/', ...transactionalHandlers.map(([path]) => path)]) {
+      for (const discovery of [sitemap, llms]) assert.ok(!discovery.body.includes(path), `${path} is not listed`);
+    }
     const allow = list.flatMap((p) => [`${p}$`, `${p}?format=markdown$`]);
-    if (mode === 'none') allow.push('/agents/approve/*');
     assert.deepEqual([...robots.body.matchAll(/^Allow: (.*)$/gm)].map((m) => m[1]), allow);
     assert.match(robots.body, /^User-agent: \*$/m);
     assert.match(robots.body, /^Disallow: \/$/m);
@@ -109,7 +151,7 @@ export async function publicPages(env: Env, web: Container): Promise<TestResult>
   const robots = join(env.tmp, 'robots.txt');
   const custom = 'User-agent: *\nDisallow: /custom\n';
   writeFileSync(robots, custom);
-  const appEnv = env.appEnv({ AGENTCLOUD_APP_URL: site });
+  const appEnv = env.appEnv({ AGENTCLOUD_APP_URL: PLATFORM });
   const mount = `${manifest}:/app/agentcloud.toml:ro`;
   const start = async (name: string, envVars: Record<string, string>, mounts: string[]) => {
     const c = await env.web(name, envVars, { alias: false, mounts });
@@ -119,7 +161,9 @@ export async function publicPages(env: Env, web: Container): Promise<TestResult>
   try {
     // The default test server has no canonical origin set, so use the request origin for its generated sitemap.
     await checkPages(env.base(web), 'signin');
-    await checkPages(await start('web-no-auth', appEnv, [mount]), 'none', site, 'yes');
+    await checkPages(await start('web-no-auth', appEnv, [mount]), 'none', PLATFORM, 'yes', `${PLATFORM}/.agc/brand/preview.png`);
+    // The second fake platform hostname answers 404 for exactly the same image path.
+    await checkPages(await start('web-no-image', { ...appEnv, AGENTCLOUD_APP_URL: PLATFORM_NO_BRAND }, [mount]), 'none', PLATFORM_NO_BRAND, 'yes');
     const overrides = ['robots.txt', 'sitemap.xml', 'llms.txt'].map((f) => `${robots}:/app/web/dist/${f}:ro`);
     await checkPages(await start('web-edge-pages', { ...appEnv, AGC_AUTH_PROVIDER: 'edge' }, [mount, ...overrides]), 'edge');
     await checkPages(env.base(web), 'preview');
@@ -130,7 +174,7 @@ export async function publicPages(env: Env, web: Container): Promise<TestResult>
     const res = await fetch(`${override}/robots.txt`);
     assert.equal(res.status, 200);
     assert.equal(await res.text(), custom);
-    return pass('plain HTTP checked page-specific HTML and Markdown, discovery and overrides, signed-in-only exclusions, and UI and API 404s');
+    return pass('plain HTTP checked page-specific HTML and Markdown, presence and absence of preview tags, discovery and overrides, signed-in-only exclusions, and UI and API 404s');
   } catch (e) {
     return fail(String(e));
   }

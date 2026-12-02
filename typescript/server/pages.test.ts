@@ -14,8 +14,8 @@ test('WEB-1 to WEB-4: anonymous routes, Markdown, overrides and 404s', async (t)
   writeFileSync(join(root, 'llms.txt'), 'custom llms');
   const generated = { robots: 'public robots', sitemap: 'public sitemap', llms: 'public llms' };
   writeFileSync(join(root, '.pages.json'), JSON.stringify({
-    pages: [{ path: '/', anonymous: true, html: '<h1>Welcome</h1>', markdown: '# Welcome' },
-      { path: '/notes', anonymous: false, html: '<h1>Your notes</h1>', markdown: '# Your notes' }],
+    pages: [{ path: '/', anonymous: true, transactional: false, html: '<h1>Welcome</h1>', markdown: '# Welcome' },
+      { path: '/notes', anonymous: false, transactional: false, html: '<h1>Your notes</h1>', markdown: '# Your notes' }],
     notFound: '<h1>Page not found</h1>', anonymous: generated, all: generated, agents: null,
   }));
   const headers = { accept: 'text/markdown' };

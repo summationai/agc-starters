@@ -16,6 +16,8 @@ export const app = new Hono<Env>();
 app.use(async (c, next) => {
   await next();
   c.header('X-Content-Type-Options', 'nosniff');
+  // WEB-2: These transactional handlers return redirects or errors, not HTML heads.
+  if (['/auth/sign-in', '/auth/callback', '/auth/sign-out', '/oauth/authorize'].includes(c.req.path)) c.header('X-Robots-Tag', 'noindex');
   if ((c.res.headers.get('content-type') ?? '').startsWith('text/html')) c.header('Content-Security-Policy', "frame-ancestors 'none'");
 });
 

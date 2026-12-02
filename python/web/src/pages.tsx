@@ -7,8 +7,8 @@ export const pages = [
   { path: '/', title: 'Welcome', description: 'An agent.cloud starter ready for your agent to build on.', anonymous: true, lastmod: '2026-12-02', Page: App },
   { path: '/notes', title: 'Your notes', description: 'Try the Notes example and see how the starter works.', anonymous: false, lastmod: '2026-12-02', Page: Notes },
   { path: '/agents', title: 'Use this app with your agent', description: 'Connect your agent and see what it does.', anonymous: false, lastmod: '2026-12-02', Page: AgentsPage },
-  { path: '/agents/consent', title: 'Connect your agent', description: 'Choose what your agent can do in this app.', anonymous: false, lastmod: '2026-12-02', Page: AgentsPage },
-  { path: '/agents/approve/*', title: 'Approve an agent action', description: 'Review an action before your agent runs it.', anonymous: false, lastmod: '2026-12-02', Page: AgentsPage },
+  { path: '/agents/consent', title: 'Connect your agent', description: 'Choose what your agent can do in this app.', anonymous: false, transactional: true, lastmod: '2026-12-02', Page: AgentsPage },
+  { path: '/agents/approve/*', title: 'Approve an agent action', description: 'Review an action before your agent runs it.', anonymous: false, transactional: true, lastmod: '2026-12-02', Page: AgentsPage },
 ] as const;
 
 export function pageFor(path: string) {
