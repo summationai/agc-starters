@@ -32,7 +32,7 @@ const rendered = pages.map(({ Page, description, ...page }) => {
 });
 
 // WEB-3: list real Vite output, including files copied from web/public, not arbitrary URL prefixes.
-const discoveryFiles = ['/robots.txt', '/sitemap.xml', '/llms.txt', '/agents.md'];
+const discoveryFiles = ['/robots.txt', '/sitemap.xml', '/llms.txt', ...(agents !== null ? ['/agents.md'] : [])];
 const staticPaths = readdirSync(dist, { recursive: true, withFileTypes: true })
   .filter((entry) => entry.isFile())
   .map((entry) => '/' + relative(dist, join(entry.parentPath, entry.name)).split(sep).join('/'))

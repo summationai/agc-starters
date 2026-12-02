@@ -9,6 +9,8 @@ User-agent: *
 Allow: /items
 Disallow: /items$
 Allow: /assets/*.svg$
+Allow: /specific/*b$
+Disallow: /specific/cb
 Disallow: /items/private
 Disallow: /
 User-agent: OtherBot
@@ -20,6 +22,7 @@ Disallow: /items/updated
   assert.equal(robotsAllows(robots, '/items'), true, 'Allow wins equally specific matches');
   assert.equal(robotsAllows(robots, '/items/private'), false, 'the more specific rule wins');
   assert.equal(robotsAllows(robots, '/items/updated'), true, 'the second default group is not used');
+  assert.equal(robotsAllows(robots, '/specific/cb'), true, 'a wildcard contributes to pattern length');
   assert.equal(robotsAllows(robots, '/assets/logo.svg'), true);
   assert.equal(robotsAllows(robots, '/assets/logo.svg.bak'), false);
 });

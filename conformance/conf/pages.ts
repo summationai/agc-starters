@@ -41,7 +41,7 @@ export function robotsAllows(robots: string, target: string): boolean {
     const glob = anchored ? pattern.slice(0, -1) : pattern;
     const regex = glob.split('*').map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*');
     if (!new RegExp(`^${regex}${anchored ? '$' : ''}`).test(target)) continue;
-    const length = Buffer.byteLength(glob.replaceAll('*', ''));
+    const length = Buffer.byteLength(glob);
     if (length > longest || (length === longest && directive === 'allow')) {
       longest = length;
       allowed = directive === 'allow';
@@ -177,12 +177,13 @@ export async function checkPages(base: string, mode: 'signin' | 'none' | 'edge' 
     assert.match(imageResponse.type, /^image\/svg\+xml/, image);
     const allow = [
       ...list.flatMap((path) => [path, `${path}?format=markdown`]),
-      '/robots.txt', '/sitemap.xml', '/llms.txt', '/agents.md', script, image,
+      '/robots.txt', '/sitemap.xml', '/llms.txt', script, image, ...(agents.status === 200 ? ['/agents.md'] : []),
       '/favicon.ico', '/apple-touch-icon.png', '/.agc/brand/preview.png', '/.agc/brand/v/example/preview.png',
     ];
     const block = [
       '/not-a-page', '/index.html', '/.pages.json', '/.prerender/prerender.js', '/api/notes', '/auth/sign-in',
       '/agents/consent', '/agents/approve/id', '/llms.txt.bak', `${script}.bak`, '/images/unlisted.svg', '/.agc/other',
+      ...(agents.status === 404 ? ['/agents.md'] : []),
       ...(mode === 'signin' ? ['/notes', '/notes?format=markdown', '/agents'] : ['/notes/unknown']),
     ];
     for (const path of allow) assert.ok(robotsAllows(robots.body, path), `robots.txt allows ${path}`);
