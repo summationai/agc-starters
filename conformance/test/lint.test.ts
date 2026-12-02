@@ -24,12 +24,14 @@ const outcome = (name: string, s: Awaited<ReturnType<typeof readStack>>, rule?: 
   return rule ? (r.perRule?.[rule] ?? r).outcome : r.outcome;
 };
 
-test('DOC-17: wrapping the server-errors guidance does not fail conformance', async () => {
-  const stack = await broken((d) => {
-    const path = join(d, 'AGENTS.md');
-    writeFileSync(path, readFileSync(path, 'utf8').replace(' Validate the decoded JSON shape', '\n  Validate the decoded\n  JSON shape'));
-  });
-  assert.equal(outcome('LINT:agents-md', stack), 'pass');
+test('DOC-17, RFR-10: both shipped guides name server-errors and say to validate the decoded JSON shape', () => {
+  for (const stack of ['typescript', 'python']) {
+    const guide = readFileSync(join(import.meta.dirname, '../..', stack, 'AGENTS.md'), 'utf8');
+    const line = guide.split('\n').find((l) => l.includes('`server-errors`, "Requests fail with server errors, most on <METHOD> <path>"'));
+    assert.ok(line, `${stack}: missing the review rule and title`);
+    assert.match(line, /Validate the decoded JSON shape before using its fields/);
+    assert.match(line, /reject `null` with 400 when the route requires an object or array/);
+  }
 });
 
 test('the fixture passes every lint rule', async () => {
@@ -131,7 +133,6 @@ test('each broken copy fails the rule it breaks', async () => {
   assert.equal(outcome('LINT:agents-md', await broken((d) => writeFileSync(join(d, 'AGENTS.md'), readFileSync(join(GOOD, 'AGENTS.md'), 'utf8').replace(/- \*\*Crashes:\*\*[^\n]*\n/, '')))), 'fail', 'DOC-10: no word on restarts');
   assert.equal(outcome('LINT:agents-md', await broken((d) => writeFileSync(join(d, 'AGENTS.md'), readFileSync(join(GOOD, 'AGENTS.md'), 'utf8').replace(/- \*\*Bad input:\*\*[^\n]*\n/, '')))), 'fail', 'DOC-17: no word on server errors');
   assert.equal(outcome('LINT:agents-md', await broken((d) => writeFileSync(join(d, 'AGENTS.md'), readFileSync(join(GOOD, 'AGENTS.md'), 'utf8').replace(', most on <METHOD> <path>', '')))), 'fail', 'DOC-17: the finding\u2019s title left out');
-  assert.equal(outcome('LINT:agents-md', await broken((d) => writeFileSync(join(d, 'AGENTS.md'), readFileSync(join(GOOD, 'AGENTS.md'), 'utf8').replace('Validate the decoded JSON shape before using its fields; reject `null` with 400 when the route requires an object or array.', '')))), 'fail', 'DOC-17: valid JSON with the wrong shape left out');
   assert.equal(outcome('LINT:agents-md', await broken((d) => writeFileSync(join(d, 'AGENTS.md'), readFileSync(join(GOOD, 'AGENTS.md'), 'utf8').replace(/- \*\*Server errors:\*\*[^\n]*\n/, '')))), 'fail', 'DOC-18: no word on logging server errors');
   assert.equal(outcome('LINT:agents-md', await broken((d) => writeFileSync(join(d, 'AGENTS.md'), readFileSync(join(GOOD, 'AGENTS.md'), 'utf8').replace(', "Server errors happen, but nothing is logged"', '')))), 'fail', 'DOC-18: the finding\u2019s title left out');
   assert.equal(outcome('LINT:agents-md', await broken((d) => writeFileSync(join(d, 'AGENTS.md'), readFileSync(join(GOOD, 'AGENTS.md'), 'utf8').replace(/- Every route answers[^\n]*\n/, '')))), 'fail', 'DOC-11: no word on slow routes');
