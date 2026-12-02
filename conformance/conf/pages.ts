@@ -181,7 +181,7 @@ export async function checkPages(base: string, mode: 'signin' | 'none' | 'edge' 
       '/favicon.ico', '/apple-touch-icon.png', '/.agc/brand/preview.png', '/.agc/brand/v/example/preview.png',
     ];
     const block = [
-      '/not-a-page', '/index.html', '/.pages.json', '/.prerender/prerender.js', '/api/notes', '/auth/sign-in',
+      '/not-a-page', '/index.html', '/.pages.json', '/.prerender/prerender.js', '/.vite/manifest.json', '/api/notes', '/auth/sign-in',
       '/agents/consent', '/agents/approve/id', '/llms.txt.bak', `${script}.bak`, '/images/unlisted.svg', '/.agc/other',
       ...(agents.status === 404 ? ['/agents.md'] : []),
       ...(mode === 'signin' ? ['/notes', '/notes?format=markdown', '/agents'] : ['/notes/unknown']),

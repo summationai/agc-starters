@@ -38,7 +38,7 @@ const staticPaths = readdirSync(dist, { recursive: true, withFileTypes: true })
   .map((entry) => '/' + relative(dist, join(entry.parentPath, entry.name)).split(sep).join('/'))
   .filter((path) =>
     !['/index.html', '/.pages.json'].includes(path)
-    && !/^\/(?:\.prerender|api|auth|mcp|oauth)(?:\/|$)/.test(path)
+    && !/^\/(?:\.prerender|\.vite|api|auth|mcp|oauth)(?:\/|$)/.test(path)
     && !path.startsWith('/.well-known/oauth-') && !pageFor(path),
   )
   .map((path) => path.split('/').map(encodeURIComponent).join('/').replaceAll('*', '%2A'))
