@@ -46,14 +46,24 @@ test('RFR-10: both starter guides name no-checks and how to avoid it after a mig
   }
 });
 
-test('DOC-8, RFR-10: both starter guides explain how to avoid idle-copy even when work never shipped', () => {
+test('DOC-8, RFR-10: both starter guides pass LINT:agents-md with the idle-copy handoff advice', async () => {
   for (const stack of ['typescript', 'python']) {
-    const guide = readFileSync(join(import.meta.dirname, '../..', stack, 'AGENTS.md'), 'utf8');
-    const line = guide.split('\n').find((l) => l.includes('`idle-copy`, "Copy <name> has been idle for over a week"'));
-    assert.ok(line, `${stack}: missing the idle-copy rule and its review title`);
-    assert.match(line, /`agc down <name> --delete`/);
-    assert.match(line, /Before leaving or handing off the app, even if nothing shipped, run `agc status`/);
-    assert.match(line, /Delete only copies you're responsible for and have confirmed nobody needs/);
+    const result = lint['LINT:agents-md']!(await readStack(join(import.meta.dirname, '../..', stack)));
+    assert.equal(result.outcome, 'pass', `${stack}: ${result.evidence}`);
+  }
+});
+
+test('DOC-8: LINT:agents-md rejects missing idle-copy handoff advice or missing deletion safeguards', async () => {
+  for (const clause of ['Before leaving or handing off the app, even if nothing shipped', '`agc status`', "you're responsible for", 'have confirmed nobody needs']) {
+    const stack = await broken((dir) => {
+      const path = join(dir, 'AGENTS.md');
+      const guide = readFileSync(path, 'utf8');
+      assert.ok(guide.includes(clause));
+      writeFileSync(path, guide.replace(clause, ''));
+    });
+    const result = lint['LINT:agents-md']!(stack);
+    assert.equal(result.outcome, 'fail', clause);
+    assert.match(result.evidence, /safely retire copies at handoff.*DOC-8/, clause);
   }
 });
 
