@@ -158,6 +158,13 @@ export class Env {
       copyFileSync(join(this.stack.dir, f), join(ctx, f));
     }
     const hasUi = this.stack.files.includes('package.json');
+    if (hasUi) {
+      // WEB-3: Include an app-owned image outside Vite's generated /assets/ directory.
+      const images = join(ctx, 'web/public/images');
+      mkdirSync(images, { recursive: true });
+      writeFileSync(join(images, 'conformance.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>\n');
+      writeFileSync(join(ctx, 'web/public/agents.md'), '# Agent documentation\n');
+    }
     writeFileSync(join(ctx, 'Dockerfile'), dockerfileFor(this.stack.language, this.stack.app.web.command, hasUi));
     this.image = `agc-conf-${this.stack.language}-${this.id}`;
     const t0 = Date.now();

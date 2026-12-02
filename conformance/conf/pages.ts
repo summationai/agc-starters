@@ -21,6 +21,24 @@ const transactionalHandlers = [
 ] as const;
 const imageTags = /(?:property|name)="(?:og:image|twitter:image|twitter:card)"/;
 
+// RFC 9309 matching for the generated single wildcard-agent group and its ASCII URL targets.
+function robotsAllows(robots: string, target: string): boolean {
+  let longest = -1;
+  let allowed = true;
+  for (const [, directive, pattern] of robots.matchAll(/^(Allow|Disallow): (\S+)$/gm)) {
+    const anchored = pattern.endsWith('$');
+    const glob = anchored ? pattern.slice(0, -1) : pattern;
+    const regex = glob.split('*').map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*');
+    if (!new RegExp(`^${regex}${anchored ? '$' : ''}`).test(target)) continue;
+    const length = Buffer.byteLength(pattern);
+    if (length > longest || (length === longest && directive === 'Allow')) {
+      longest = length;
+      allowed = directive === 'Allow';
+    }
+  }
+  return allowed;
+}
+
 export async function checkPages(base: string, mode: 'signin' | 'none' | 'edge' | 'preview', origin = base, training = 'no', preview?: string) {
   const get = async (path: string, accept = 'text/html') => {
     const r = await fetch(`${base}${path}`, { headers: { accept, ...(mode === 'preview' ? { 'x-agc-preview': 'private' } : {}) } });
@@ -136,8 +154,25 @@ export async function checkPages(base: string, mode: 'signin' | 'none' | 'edge' 
     for (const path of ['/agents/consent', '/agents/approve/', ...transactionalHandlers.map(([path]) => path)]) {
       for (const discovery of [sitemap, llms]) assert.ok(!discovery.body.includes(path), `${path} is not listed`);
     }
-    const allow = list.flatMap((p) => [`${p}$`, `${p}?format=markdown$`]);
-    assert.deepEqual([...robots.body.matchAll(/^Allow: (.*)$/gm)].map((m) => m[1]), allow);
+    const agents = await get('/agents.md');
+    assert.equal(agents.status, 200);
+    assert.match(agents.type, /^text\/markdown\b/);
+    const image = '/images/conformance.svg';
+    const imageResponse = await get(image);
+    assert.equal(imageResponse.status, 200, image);
+    assert.match(imageResponse.type, /^image\/svg\+xml/, image);
+    const allow = [
+      ...list.flatMap((path) => [path, `${path}?format=markdown`]),
+      '/robots.txt', '/sitemap.xml', '/llms.txt', '/agents.md', script, image,
+      '/favicon.ico', '/apple-touch-icon.png', '/.agc/brand/preview.png', '/.agc/brand/v/example/preview.png',
+    ];
+    const block = [
+      '/not-a-page', '/index.html', '/.pages.json', '/.prerender/prerender.js', '/api/notes', '/auth/sign-in',
+      '/agents/consent', '/agents/approve/id', '/llms.txt.bak', `${script}.bak`, '/images/unlisted.svg', '/.agc/other',
+      ...(mode === 'signin' ? ['/notes', '/notes?format=markdown', '/agents'] : ['/notes/unknown']),
+    ];
+    for (const path of allow) assert.ok(robotsAllows(robots.body, path), `robots.txt allows ${path}`);
+    for (const path of block) assert.ok(!robotsAllows(robots.body, path), `robots.txt disallows ${path}`);
     assert.match(robots.body, /^User-agent: \*$/m);
     assert.match(robots.body, /^Disallow: \/$/m);
     assert.ok(robots.body.includes(`Sitemap: ${origin}/sitemap.xml`));
