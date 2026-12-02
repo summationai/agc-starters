@@ -11,7 +11,10 @@ import { servePages } from './pages.ts';
 
 const { PORT } = required('PORT');
 const manifest = parse(readFileSync('agentcloud.toml', 'utf8')) as { auth?: { provider?: string }; discovery?: { ai_train?: boolean } };
-servePages(app, 'web/dist', process.env.AGC_AUTH_PROVIDER === 'edge' ? 'edge' : manifest.auth?.provider, manifest.discovery?.ai_train === true);
+const runtimeProvider = process.env.AGC_AUTH_PROVIDER;
+const provider = runtimeProvider === 'edge' || manifest.auth?.provider === 'edge' ? 'edge'
+  : runtimeProvider === 'none' ? 'none' : manifest.auth?.provider;
+servePages(app, 'web/dist', provider, manifest.discovery?.ai_train === true);
 
 const server = serve({ fetch: app.fetch, port: Number(PORT), hostname: '0.0.0.0' }, () => log.info('listening', { port: Number(PORT) }));
 

@@ -123,7 +123,10 @@ export async function publicPages(env: Env, web: Container): Promise<TestResult>
     const overrides = ['robots.txt', 'sitemap.xml', 'llms.txt'].map((f) => `${robots}:/app/web/dist/${f}:ro`);
     await checkPages(await start('web-edge-pages', { ...appEnv, AGC_AUTH_PROVIDER: 'edge' }, [mount, ...overrides]), 'edge');
     await checkPages(env.base(web), 'preview');
-    const override = await start('web-robots', appEnv, [mount, `${robots}:/app/web/dist/robots.txt:ro`]);
+    const override = await start('web-robots', { ...appEnv, AGC_AUTH_PROVIDER: 'none' }, [`${robots}:/app/web/dist/robots.txt:ro`]);
+    const notes = await fetch(`${override}/notes`, { headers: { accept: 'text/markdown' } });
+    assert.match(notes.headers.get('content-type') ?? '', /^text\/markdown\b/);
+    assert.match(await notes.text(), /^# Your notes$/m);
     const res = await fetch(`${override}/robots.txt`);
     assert.equal(res.status, 200);
     assert.equal(await res.text(), custom);

@@ -221,5 +221,6 @@ if UI.is_dir():
 def page(request: Request, path: str) -> Response:
     if path.startswith("api/") or path == "api":
         raise HTTPException(404, "No such API route.")
-    provider = "edge" if os.environ.get("AGC_AUTH_PROVIDER") == "edge" else _provider
+    runtime_provider = os.environ.get("AGC_AUTH_PROVIDER")
+    provider = "edge" if "edge" in (runtime_provider, _provider) else "none" if runtime_provider == "none" else _provider
     return serve_page(request, UI, path, provider, ai_train=_ai_train)
