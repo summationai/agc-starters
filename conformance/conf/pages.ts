@@ -27,7 +27,7 @@ export function robotsAllows(robots: string, target: string): boolean {
   let allowed = true;
   let wildcard = false;
   let sawRule = false;
-  for (const [, field, pattern] of robots.matchAll(/^(User-agent|Allow|Disallow):[^\S\n]*([^#\s]+)?/gim)) {
+  for (const [, field, pattern] of robots.matchAll(/^(User-agent|Allow|Disallow):[ \t]*([^#\s]+)?[ \t]*(?:#[^\r\n]*)?\r?$/gim)) {
     const directive = field.toLowerCase();
     if (directive === 'user-agent') {
       if (sawRule && wildcard) break;

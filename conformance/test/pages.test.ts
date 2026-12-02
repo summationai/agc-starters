@@ -8,7 +8,10 @@ Allow: /private/
 User-agent: *
 Allow: /items
 Disallow: /items$
-Allow: /assets/*.svg$
+Allow: /assets/*.svg$ # a literal ending with a comment
+Allow: /malformed path
+Content-Signal: /ignored
+Sitemap: /ignored
 Allow: /specific/*b$
 Disallow: /specific/cb
 Disallow: /items/private
@@ -19,6 +22,8 @@ User-agent: *
 Disallow: /items/updated
 `;
   assert.equal(robotsAllows(robots, '/private/page'), false);
+  assert.equal(robotsAllows(robots, '/malformed'), false);
+  assert.equal(robotsAllows(robots, '/ignored'), false);
   assert.equal(robotsAllows(robots, '/items'), true, 'Allow wins equally specific matches');
   assert.equal(robotsAllows(robots, '/items/private'), false, 'the more specific rule wins');
   assert.equal(robotsAllows(robots, '/items/updated'), true, 'the second default group is not used');
