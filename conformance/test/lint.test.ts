@@ -24,6 +24,14 @@ const outcome = (name: string, s: Awaited<ReturnType<typeof readStack>>, rule?: 
   return rule ? (r.perRule?.[rule] ?? r).outcome : r.outcome;
 };
 
+test('DOC-17: wrapping the server-errors guidance does not fail conformance', async () => {
+  const stack = await broken((d) => {
+    const path = join(d, 'AGENTS.md');
+    writeFileSync(path, readFileSync(path, 'utf8').replace(' Validate the decoded JSON shape', '\n  Validate the decoded\n  JSON shape'));
+  });
+  assert.equal(outcome('LINT:agents-md', stack), 'pass');
+});
+
 test('the fixture passes every lint rule', async () => {
   const s = await readStack(GOOD);
   for (const [name, check] of Object.entries(lint)) {
