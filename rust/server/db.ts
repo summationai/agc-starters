@@ -16,6 +16,13 @@ pool.on('error', (e) => log.warn('database connection lost', { error: e.message 
 // Runs `fn` in one transaction: everything it writes lands together, or nothing does.
 export async function tx<T>(fn: (c: pg.PoolClient) => Promise<T>): Promise<T> {
   const c = await pool.connect();
+  // pg only forwards client error events to the pool while the client is idle.
+  let broken: Error | undefined;
+  const onError = (error: Error) => {
+    broken = error;
+    log.warn('database transaction connection lost', { error: error.name });
+  };
+  c.on('error', onError);
   try {
     await c.query('BEGIN');
     const out = await fn(c);
@@ -25,6 +32,7 @@ export async function tx<T>(fn: (c: pg.PoolClient) => Promise<T>): Promise<T> {
     await c.query('ROLLBACK').catch(() => {});
     throw e;
   } finally {
-    c.release();
+    c.off('error', onError);
+    c.release(broken);
   }
 }

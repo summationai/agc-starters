@@ -161,6 +161,8 @@ async fn stor_1_to_7_fake_s3() {
         ]
     );
 
+    child("boundary", &[store.as_slice(), &hmac].concat()).await;
+
     let proxy = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let proxy_url = format!("http://{}", proxy.local_addr().unwrap());
     let connect = tokio::spawn(async move {
@@ -250,6 +252,18 @@ async fn scenario(case: &str) {
                 ..
             }
         ));
+        return;
+    }
+    if case == "boundary" {
+        let key = format!("{}x", "🦀".repeat(237));
+        let upload = sign_upload(&key).await.unwrap();
+        assert_eq!(upload.key.encode_utf16().count(), 512);
+        assert!(matches!(
+            sign_download(&upload.key, async { true }).await.unwrap(),
+            Download::Signed(_)
+        ));
+        delete(&upload.key).await.unwrap();
+        assert!(sign_upload(&format!("{key}x")).await.is_err());
         return;
     }
     if case == "short" {

@@ -4,7 +4,9 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { readdirSync } from 'node:fs';
+import { userInfo } from 'node:os';
 import { after, test } from 'node:test';
+import { setTimeout as pause } from 'node:timers/promises';
 import { startTestApi } from './test/api.ts';
 
 const db = `starter_mcp_${process.pid}`;
@@ -13,11 +15,18 @@ if (pg) for (const file of readdirSync(new URL('../migrations/', import.meta.url
   const r = spawnSync('psql', ['-q', '-v', 'ON_ERROR_STOP=1', '-d', db, '-f', new URL(`../migrations/${file}`, import.meta.url).pathname], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
 }
-process.env.DATABASE_URL = pg ? `postgres://127.0.0.1/${db}` : 'postgres://test@127.0.0.1:9/test';
+// The disposable local database trusts localhost. This synthetic password tests the decoded URL value, not DB auth.
+const fakePassword = 'test-only-"quoted"\\password';
+const dbUrl = new URL(pg ? `postgres://127.0.0.1/${db}` : 'postgres://test@127.0.0.1:9/test');
+if (pg) {
+  dbUrl.username = process.env.PGUSER ?? userInfo().username;
+  dbUrl.password = fakePassword;
+}
+process.env.DATABASE_URL = dbUrl.href;
 process.env.AGC_AUTH_URL ||= 'http://127.0.0.1:9';
 process.env.AGC_AUTH_TOKEN ||= 'test-token-not-a-secret';
 const { app } = await import('./app.ts');
-const { pool } = await import('./db.ts');
+const { pool, tx } = await import('./db.ts');
 const { redirectOk, CALLBACKS } = await import('./mcp/oauth.ts');
 const { api } = await import('./mcp/index.ts');
 const { catalog } = await import('./mcp/tools.ts');
@@ -42,8 +51,9 @@ const rpc = (token: string, method: string, params?: unknown) => app.request('/m
 const call = async (token: string, name: string, args: Record<string, unknown> = {}) => (await (await rpc(token, 'tools/call', { name, arguments: args })).json() as { result: { content: { text: string }[]; isError?: boolean } }).result;
 
 // Register, authorize as a signed-in person, consent through /mcp/agents/consent, and trade the code: what Claude does.
+let clientAddress = 0;
 async function connect(cookie: string, scope: 'read' | 'act' = 'act', redirect = 'http://127.0.0.1:43210/callback') {
-  const reg = await app.request('/oauth/register', { method: 'POST', headers: { ...json, host: 'localhost' }, body: JSON.stringify({ redirect_uris: [redirect], client_name: 'Claude', token_endpoint_auth_method: 'none' }) });
+  const reg = await app.request('/oauth/register', { method: 'POST', headers: { ...json, host: 'localhost', 'x-forwarded-for': `192.0.2.${++clientAddress}` }, body: JSON.stringify({ redirect_uris: [redirect], client_name: 'Claude', token_endpoint_auth_method: 'none' }) });
   assert.equal(reg.status, 201);
   const { client_id } = await reg.json() as { client_id: string };
   const verifier = randomBytes(32).toString('base64url');
@@ -214,6 +224,101 @@ test('AMCP-8: a pick is a route, a selector and a label; point_get returns it as
   const { access_token: token } = await connect(cookie, 'read');
   const p = await call(token, 'point_get');
   assert.match(p.content[0]!.text, /<app-data[^]*Groceries[^]*<\/app-data/);
+  const fixture = ['gh', 'p_', 'z'.repeat(36)].join('');
+  const saved = await app.request('/mcp/agents/point', { method: 'POST', headers: { ...same, cookie }, body: JSON.stringify({ route: '/notes', selector: 'li:nth-child(2)', label: fixture }) });
+  assert.equal(saved.status, 200);
+  const hidden = await call(token, 'point_get');
+  assert.equal(hidden.isError, true);
+  assert.match(hidden.content[0]!.text, /answer was withheld/);
+  assert.equal(hidden.content[0]!.text.includes(fixture), false);
+});
+
+test('AMCP-7: credential withholding covers decoded private API responses', { skip }, async () => {
+  const cookie = await signedIn('00000000-0000-4000-8000-0000000000e1');
+  const { access_token: token } = await connect(cookie, 'read');
+  const add = (title: string) => app.request('/api/notes', { method: 'POST', headers: { ...same, cookie }, body: JSON.stringify({ title }) });
+  assert.equal((await add('An ordinary note')).status, 201);
+  assert.match((await call(token, 'get_notes')).content[0]!.text, /An ordinary note/);
+  assert.equal((await add(fakePassword)).status, 201);
+  const hidden = await call(token, 'get_notes');
+  assert.equal(hidden.isError, true);
+  assert.match(hidden.content[0]!.text, /answer was withheld/);
+  assert.equal(hidden.content[0]!.text.includes(JSON.stringify(fakePassword)), false);
+});
+
+test('AMCP-7: per-grant budgets reserve capacity before calling the API', { skip, timeout: 10_000 }, async (t) => {
+  const who = '00000000-0000-4000-8000-0000000000e2';
+  const { access_token: token } = await connect(await signedIn(who));
+  const { rows: [grant] } = await pool.query<{ id: string }>('SELECT id FROM mcp_grants WHERE user_id = $1', [who]);
+  await pool.query("INSERT INTO mcp_calls (grant_id, tool, writes, status) SELECT $1, 'post_notes', true, 'ok' FROM generate_series(1, 9)", [grant!.id]);
+  const fetch = globalThis.fetch;
+  let reached!: () => void, resume!: () => void;
+  const atApi = new Promise<void>((resolve) => { reached = resolve; });
+  const resumeApi = new Promise<void>((resolve) => { resume = resolve; });
+  t.mock.method(globalThis, 'fetch', async (...args: Parameters<typeof fetch>) => {
+    if (args[1]?.body === JSON.stringify({ title: 'Last slot' })) {
+      reached();
+      await resumeApi;
+    }
+    return fetch(...args);
+  });
+  const post = async (title: string) => rpc(token, 'tools/call', { name: 'post_notes', arguments: { title } });
+  const first = post('Last slot');
+  try {
+    await Promise.race([atApi, first.then(() => { throw new Error('First call did not reach the API'); })]);
+    assert.equal((await post('Over budget')).status, 429);
+  } finally {
+    resume();
+    assert.equal((await first).status, 200);
+  }
+  assert.deepEqual((await pool.query('SELECT title FROM notes WHERE user_id = $1', [who])).rows, [{ title: 'Last slot' }]);
+  await pool.query("INSERT INTO mcp_calls (grant_id, tool, writes, status) SELECT $1, 'get_notes', false, 'ok' FROM generate_series(1, 49)", [grant!.id]);
+  const point = () => rpc(token, 'tools/call', { name: 'point_get' });
+  assert.equal((await point()).status, 200);
+  assert.equal((await point()).status, 429);
+});
+
+test('SEC-7, AMCP-6: browser controls reject invalid JSON shapes and IDs before SQL', { skip }, async () => {
+  const cookie = await signedIn('00000000-0000-4000-8000-0000000000e3', 'owner');
+  const post = (path: string, body: string) => app.request(`/mcp/agents/${path}`, { method: 'POST', headers: { ...same, cookie }, body });
+  const approval = 'approvals/00000000-0000-4000-8000-0000000000e4';
+  for (const path of ['revoke', 'block', 'consent', approval, 'point']) {
+    const res = await post(path, 'null');
+    assert.equal(res.status, 400, path);
+    assert.equal((await res.json() as { error: { code: string } }).error.code, 'bad_request');
+  }
+  const bad = 'a'.repeat(36);
+  assert.equal((await post('revoke', JSON.stringify({ id: bad }))).status, 400);
+  assert.equal((await post(`approvals/${bad}`, JSON.stringify({ approve: true }))).status, 400);
+  assert.equal((await app.request(`/mcp/agents/approvals/${bad}`, { headers: { cookie, host: 'localhost' } })).status, 404);
+});
+
+test('AUTH-8, AMCP-6: a failed role write does not mark the old owner session fresh', { skip }, async (t) => {
+  const who = '00000000-0000-4000-8000-0000000000e5';
+  const cookie = await signedIn(who, 'owner');
+  await pool.query("UPDATE sessions SET checked_at = now() - interval '6 minutes' WHERE user_id = $1", [who]);
+  const fetch = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', (...args: Parameters<typeof fetch>) => String(args[0]).endsWith(`/users/${who}`)
+    ? Promise.resolve(Response.json({ user: { role: 'member' } })) : fetch(...args));
+  const query = pool.query.bind(pool) as (...args: unknown[]) => Promise<unknown>;
+  const failure = t.mock.method(pool, 'query', (text: unknown, ...args: unknown[]) => text === 'UPDATE users SET role = $2 WHERE id = $1'
+    ? Promise.reject(new Error('role write refused by the test database')) : query(text, ...args));
+  const res = await app.request('/mcp/agents/revoke', { method: 'POST', headers: { ...same, cookie }, body: JSON.stringify({ all: true }) });
+  failure.mock.restore();
+  assert.equal(res.status, 500);
+  const { rows: [session] } = await pool.query("SELECT checked_at = 'infinity' AS unsettled FROM sessions WHERE user_id = $1", [who]);
+  assert.equal(session.unsettled, true, 'the old owner role was not made fresh');
+});
+
+test('DATA-8: losing a checked-out transaction connection does not take down the pool', { skip }, async () => {
+  await assert.rejects(tx(async (db) => {
+    const { rows: [backend] } = await db.query('SELECT pg_backend_pid() AS pid');
+    const { rows: [ended] } = await pool.query('SELECT pg_terminate_backend($1, 5000) AS ended', [backend.pid]);
+    assert.equal(ended.ended, true);
+    await pause(50); // allow pg to receive the socket failure while the client is not executing SQL
+    await db.query('SELECT 1');
+  }), /Connection terminated|not queryable|administrator command/i);
+  assert.equal((await pool.query('SELECT 1 AS ready')).rows[0].ready, 1);
 });
 
 test('AMCP-6: the agent pages answer the person’s session only, never a tool call’s', { skip }, async () => {

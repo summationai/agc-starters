@@ -96,8 +96,9 @@ async function recheck(key: string, userId: string, started: number): Promise<bo
   }
   if (status === null || status >= 500 || (status >= 200 && status < 300)) {
     if (status !== null && status >= 500) log.warn('session recheck unanswered, keeping the session', { user: userId, status });
-    await pool.query('UPDATE sessions SET checked_at = now() WHERE token_hash = $1', [key]); // the next ask is 5 minutes on
     if (role !== undefined) await pool.query('UPDATE users SET role = $2 WHERE id = $1', [userId, role === 'owner' || role === 'member' ? role : null]);
+    // Publish freshness only once the new role is stored; a failed write must not extend the old role.
+    await pool.query('UPDATE sessions SET checked_at = now() WHERE token_hash = $1', [key]);
     return true;
   }
   // Ended before anyone waiting hears it, so no request after this one finds the session. If it can't be deleted, it's

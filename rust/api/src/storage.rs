@@ -201,14 +201,15 @@ async fn credentials(minimum: TimeDelta) -> Result<Credentials> {
 }
 
 pub async fn sign_upload(key: &str) -> Result<Upload> {
-    checked(key)?;
+    // Validate the key callers will later pass back to download or delete, including the UUID.
+    let key = format!("{}/{key}", Uuid::new_v4());
+    checked(&key)?;
     let store = Store::from_env()?;
     let creds = credentials(TimeDelta::minutes(11)).await?;
     Ok(upload(&store, key, &creds, Utc::now()))
 }
 
-fn upload(store: &Store, key: &str, creds: &Credentials, now: DateTime<Utc>) -> Upload {
-    let key = format!("{}/{key}", Uuid::new_v4());
+fn upload(store: &Store, key: String, creds: &Credentials, now: DateTime<Utc>) -> Upload {
     let scope = scope(now, &store.region);
     let mut fields: BTreeMap<String, String> = BTreeMap::from([
         ("key".into(), format!("{}{key}", store.prefix)),

@@ -12,6 +12,8 @@ const env = { ...process.env, SQLX_OFFLINE: 'true' };
 let child: ChildProcess;
 let timer: NodeJS.Timeout;
 let replacing = false;
+let pending = false;
+let stopping = false;
 
 function build() {
   return spawnSync('cargo', args, { stdio: 'inherit', env }).status === 0;
@@ -25,18 +27,23 @@ launch();
 const watcher = watch('api/src', { recursive: true }, (_event, file) => {
   if (!file?.endsWith('.rs') || (file.startsWith('bin/') && file !== `bin/${bin}.rs`)) return;
   clearTimeout(timer);
-  timer = setTimeout(async () => {
-    if (!build()) return; // keep the last good process if a save doesn't compile
-    replacing = true;
-    const exited = once(child, 'exit');
-    child.kill();
-    await exited;
-    replacing = false;
-    launch();
-  }, 100);
+  timer = setTimeout(reload, 100);
 });
+async function reload() {
+  if (replacing) { pending = true; return; }
+  if (!build()) return; // keep the last good process if a save doesn't compile
+  replacing = true;
+  const exited = once(child, 'exit');
+  child.kill();
+  await exited;
+  if (stopping) return;
+  if (pending) { pending = false; build(); } // include saves made while the old process drained
+  replacing = false;
+  launch();
+}
 for (const sig of ['SIGTERM', 'SIGINT'] as const) process.on(sig, () => {
+  stopping = true;
   watcher.close();
   clearTimeout(timer);
-  child.kill(sig);
+  if (!replacing) child.kill(sig);
 });

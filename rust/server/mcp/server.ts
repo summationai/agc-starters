@@ -4,7 +4,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import type { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { Env } from '../auth.ts';
-import { pool } from '../db.ts';
+import { pool, tx } from '../db.ts';
 import { log } from '../log.ts';
 import { challenge, grantOf, originOf, resourceOf, type Grant } from './oauth.ts';
 import { catalog, type Tool } from './tools.ts';
@@ -26,6 +26,14 @@ const SECRETS = Object.entries(process.env).flatMap(([k, v]) => {
 });
 const SHAPES = [/\bagc(?:oa|or|pa|pr)_[A-Za-z0-9]/, /-----BEGIN [A-Z ]*PRIVATE KEY-----/, /\bAKIA[0-9A-Z]{16}\b/, /\bgh[pousr]_[A-Za-z0-9]{36}\b/, /\bsk-[A-Za-z0-9_-]{20,}/, /\bxox[abprs]-[A-Za-z0-9-]{10,}/, /\bm[ar]1\.[A-Za-z0-9_-]{20,}/];
 export const holdsSecret = (text: string) => SECRETS.some((s) => text.includes(s)) || SHAPES.some((r) => r.test(text));
+
+// Inspect decoded JSON as well as raw text: escaping can split the literal value of a credential.
+function holdsJsonSecret(value: unknown): boolean {
+  if (typeof value === 'string') return holdsSecret(value);
+  if (Array.isArray(value)) return value.some(holdsJsonSecret);
+  return value !== null && typeof value === 'object'
+    && Object.entries(value).some(([key, child]) => holdsSecret(key) || holdsJsonSecret(child));
+}
 
 // AMCP-7: the app's text is data, inside a block whose closing line the content can't forge.
 export function marked(text: string) {
@@ -174,20 +182,48 @@ export function mcpServer(app: Hono<Env>) {
     if (!args || typeof args !== 'object' || Array.isArray(args)) return toolError('Arguments must be an object.');
     const tool = mine.find((t) => t.name === name);
     const writes = Boolean(tool && !tool.readOnly);
-    // AMCP-7: 60 calls a minute and 10 writes a minute, per connection.
-    const { rows: [use] } = await pool.query<{ calls: number; writes: number; oldest: Date | null }>(
-      `SELECT count(*)::int AS calls, count(*) FILTER (WHERE writes)::int AS writes, min(at) AS oldest
-       FROM mcp_calls WHERE grant_id = $1 AND at > now() - interval '1 minute'`, [g.id]);
-    if (use!.calls >= 60 || (writes && use!.writes >= 10)) {
-      const wait = Math.max(1, Math.ceil(60 - (Date.now() - (use!.oldest?.getTime() ?? Date.now())) / 1000));
+    // AMCP-7: reserve capacity while holding the grant's row lock, then release it before dispatch.
+    const admitted = await tx(async (db) => {
+      const active = await db.query('SELECT id FROM mcp_grants WHERE id = $1 AND revoked_at IS NULL AND expires_at > statement_timestamp() FOR NO KEY UPDATE', [g.id]);
+      if (!active.rowCount) return null;
+      const { rows: [use] } = await db.query<{ calls: number; writes: number; oldest: Date; oldest_write: Date }>(
+        `SELECT count(*)::int AS calls, count(*) FILTER (WHERE writes)::int AS writes,
+           min(at) AS oldest, min(at) FILTER (WHERE writes) AS oldest_write
+         FROM mcp_calls WHERE grant_id = $1 AND at > statement_timestamp() - interval '1 minute'`, [g.id]);
+      const until = Math.max(use!.calls >= 60 ? use!.oldest.getTime() + 60_000 : 0,
+        writes && use!.writes >= 10 ? use!.oldest_write.getTime() + 60_000 : 0);
+      if (until) return { wait: Math.max(1, Math.ceil((until - Date.now()) / 1000)) } as const;
+      // Keep an error outcome if execution never completes; otherwise update this same row.
+      const { rows: [call] } = await db.query<{ id: string }>(
+        "INSERT INTO mcp_calls (grant_id, tool, writes, status, at) VALUES ($1, $2, $3, 'error', statement_timestamp()) RETURNING id",
+        [g.id, name.slice(0, 64), writes]);
+      return { call: call!.id } as const;
+    });
+    if (!admitted) return unauthorized();
+    if (admitted.wait !== undefined) {
+      const { wait } = admitted;
       return c.json({ jsonrpc: '2.0', id: m.id, error: { code: -32029, message: `Too many calls: wait ${wait} s.` } }, 429, { 'retry-after': String(wait) });
     }
-    const record = (status: string) => pool.query('INSERT INTO mcp_calls (grant_id, tool, writes, status) VALUES ($1, $2, $3, $4)', [g.id, name.slice(0, 64), writes, status]);
+    const record = (status: string) => pool.query('UPDATE mcp_calls SET status = $2 WHERE id = $1', [admitted.call, status]);
+    const answer = async (text: string, status = 200) => {
+      let json: unknown = null;
+      try { json = JSON.parse(text); } catch { /* not JSON: the text itself */ }
+      if (holdsSecret(text) || holdsJsonSecret(json)) {
+        await record('withheld');
+        log.warn('a tool answer was withheld: it held a credential', { tool: name });
+        return toolError('The answer was withheld: it contained a credential. The app’s owner should look at this route.');
+      }
+      if (status >= 400) {
+        const message = (json as { error?: { message?: unknown } } | null)?.error?.message;
+        return toolError(marked(typeof message === 'string' ? message : (text.slice(0, 500) || `The route answered ${status}.`)));
+      }
+      await record('ok');
+      return ok({ content: [{ type: 'text', text: marked(json === null ? (text || 'Done.') : JSON.stringify(json)) }] });
+    };
 
     if (name === 'point_get') {
-      await record('ok');
       const { rows: [p] } = await pool.query<{ pick: unknown; at: Date }>("SELECT pick, at FROM mcp_points WHERE subject_iss = $1 AND subject_id = $2 AND at > now() - interval '10 minutes'", [g.subject_iss, g.subject_id]);
-      return ok({ content: [{ type: 'text', text: marked(p ? JSON.stringify({ ...(p.pick as object), at: p.at.toISOString() }) : 'They haven’t pointed at anything in the last 10 minutes.') }] });
+      return answer(p ? JSON.stringify({ ...(p.pick as object), at: p.at.toISOString() }) : 'They haven’t pointed at anything in the last 10 minutes.');
     }
     if (!tool) {
       const known = catalog(app).tools.find((t) => t.name === name);
@@ -232,19 +268,6 @@ export function mcpServer(app: Hono<Env>) {
       method: tool.method, headers: { 'content-type': 'application/json', host: c.req.header('host') ?? 'localhost' },
       body: tool.method === 'GET' ? undefined : JSON.stringify(body),
     }, { mcp: { user: g.user, via: g.client_name } });
-    const text = await res.text();
-    if (holdsSecret(text)) {
-      await record('withheld');
-      log.warn('a tool answer was withheld: it held a credential', { tool: name });
-      return toolError('The answer was withheld: it contained a credential. The app’s owner should look at this route.');
-    }
-    let json: unknown = null;
-    try { json = text ? JSON.parse(text) : null; } catch { /* not JSON: the text itself */ }
-    if (res.status >= 400) {
-      await record('error');
-      return toolError(marked((json as { error?: { message?: string } } | null)?.error?.message ?? (text.slice(0, 500) || `The route answered ${res.status}.`)));
-    }
-    await record('ok');
-    return ok({ content: [{ type: 'text', text: marked(json === null ? (text || 'Done.') : JSON.stringify(json)) }] });
+    return answer(await res.text(), res.status);
   });
 }

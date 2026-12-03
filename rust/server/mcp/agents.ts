@@ -27,6 +27,11 @@ async function accessOf() {
 }
 
 const EDGE = process.env.AGC_AUTH_PROVIDER === 'edge';
+const Revoke = z.union([z.object({ all: z.literal(true) }), z.object({ id: z.guid(), all: z.literal(false).optional() })]);
+const Block = z.object({ tool: z.string(), blocked: z.boolean() });
+const Consent = z.object({ request: z.string(), allow: z.boolean(), scope: z.enum(['read', 'act']) });
+const Approval = z.object({ approve: z.boolean() });
+const Id = z.guid();
 interface Person { user: User; subject: Subject | null; refusal: string | null; owner: boolean }
 // The signed-in person, never an agent's call (a Bearer token is never a session, and a tool call carries via). Their
 // stable identity (AMCP-7) names their grants. AMCP-6: an owner is, on agent.cloud's sign-in, the role from the last
@@ -70,14 +75,15 @@ export function agentControls(app: Hono<Env>) {
   app.post('/mcp/agents/revoke', async (c) => {
     const me = await person(c);
     if (!me) return nope(c);
-    const { id, all } = await c.req.json().catch(() => ({})) as { id?: unknown; all?: unknown };
-    if (all === true) {
+    const body = Revoke.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: { code: 'bad_request', message: 'Name the connection.' } }, 400);
+    if (body.data.all === true) {
       if (!me.owner) return c.json({ error: { code: 'forbidden', message: 'Only an owner can revoke everyone’s agents.' } }, 403);
       const r = await pool.query('UPDATE mcp_grants SET revoked_at = now() WHERE revoked_at IS NULL');
       log.info('every agent connection revoked', { by: me.user.id, connections: r.rowCount });
       return c.json({ revoked: r.rowCount });
     }
-    if (typeof id !== 'string' || !/^[0-9a-f-]{36}$/.test(id)) return c.json({ error: { code: 'bad_request', message: 'Name the connection.' } }, 400);
+    const { id } = body.data;
     const r = await pool.query('UPDATE mcp_grants SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL AND ($2 OR (subject_iss = $3 AND subject_id = $4))', [id, me.owner, ...mineSql(me)]);
     log.info('agent connection revoked', { by: me.user.id, connection: id, revoked: r.rowCount });
     return c.json({ revoked: r.rowCount });
@@ -88,8 +94,9 @@ export function agentControls(app: Hono<Env>) {
     const me = await person(c);
     if (!me) return nope(c);
     if (!me.owner) return c.json({ error: { code: 'forbidden', message: 'Only an owner can block tools.' } }, 403);
-    const { tool, blocked } = await c.req.json().catch(() => ({})) as { tool?: unknown; blocked?: unknown };
-    if (typeof tool !== 'string' || !catalog(app).tools.some((t) => t.name === tool) || typeof blocked !== 'boolean') return c.json({ error: { code: 'bad_request', message: 'Name a tool, and whether it’s blocked.' } }, 400);
+    const body = Block.safeParse(await c.req.json().catch(() => null));
+    if (!body.success || !catalog(app).tools.some((t) => t.name === body.data.tool)) return c.json({ error: { code: 'bad_request', message: 'Name a tool, and whether it’s blocked.' } }, 400);
+    const { tool, blocked } = body.data;
     if (blocked) await pool.query('INSERT INTO mcp_blocked (tool, blocked_by) VALUES ($1, $2) ON CONFLICT (tool) DO NOTHING', [tool, me.user.id]);
     else await pool.query('DELETE FROM mcp_blocked WHERE tool = $1', [tool]);
     log.info(blocked ? 'tool blocked for agents' : 'tool unblocked for agents', { by: me.user.id, tool });
@@ -109,9 +116,11 @@ export function agentControls(app: Hono<Env>) {
     const me = await person(c);
     if (!me) return nope(c);
     if (!me.subject) return c.json({ error: { code: 'not_available', message: me.refusal } }, 403);
-    const m = await c.req.json().catch(() => ({})) as { request?: unknown; allow?: unknown; scope?: unknown };
+    const body = Consent.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: { code: 'bad_request', message: 'Send the consent request, your decision, and the scope.' } }, 400);
+    const m = body.data;
     const q = consentOf(m.request, me.user, me.subject, resourceOf(c));
-    const redirect = q && (m.scope === 'read' || m.scope === 'act') ? await decide(q, m.allow === true, m.scope, originOf(c)) : null;
+    const redirect = q ? await decide(q, m.allow, m.scope, originOf(c)) : null;
     if (!redirect) return c.json({ error: { code: 'expired', message: 'This request has expired or was already answered. Start again from your agent.' } }, 400);
     log.info(m.allow === true ? 'agent consent given' : 'agent consent refused', { user: me.user.id, client: clientOf(q!.cl)?.n, scope: m.scope });
     return c.json({ redirect });
@@ -124,7 +133,7 @@ export function agentControls(app: Hono<Env>) {
   app.get('/mcp/agents/approvals/:id', async (c) => {
     const me = await person(c);
     if (!me) return nope(c);
-    if (!/^[0-9a-f-]{36}$/.test(c.req.param('id'))) return c.json({ error: { code: 'not_found', message: 'No such request.' } }, 404);
+    if (!Id.safeParse(c.req.param('id')).success) return c.json({ error: { code: 'not_found', message: 'No such request.' } }, 404);
     const { rows: [a] } = await approval(c.req.param('id'), me);
     if (!a) return c.json({ error: { code: 'not_found', message: 'No such request.' } }, 404);
     const tool = catalog(app).tools.find((t) => t.name === a.tool);
@@ -133,8 +142,9 @@ export function agentControls(app: Hono<Env>) {
   app.post('/mcp/agents/approvals/:id', async (c) => {
     const me = await person(c);
     if (!me) return nope(c);
-    const { approve } = await c.req.json().catch(() => ({})) as { approve?: unknown };
-    if (typeof approve !== 'boolean' || !/^[0-9a-f-]{36}$/.test(c.req.param('id'))) return c.json({ error: { code: 'bad_request', message: 'Approve or deny.' } }, 400);
+    const body = Approval.safeParse(await c.req.json().catch(() => null));
+    if (!body.success || !Id.safeParse(c.req.param('id')).success) return c.json({ error: { code: 'bad_request', message: 'Approve or deny.' } }, 400);
+    const { approve } = body.data;
     const r = await pool.query(`UPDATE mcp_approvals a SET status = $4 FROM mcp_grants g WHERE a.id = $1 AND g.id = a.grant_id AND g.subject_iss = $2 AND g.subject_id = $3
       AND g.revoked_at IS NULL AND a.status = 'pending' AND a.expires_at > now() RETURNING a.tool`, [c.req.param('id'), ...mineSql(me), approve ? 'approved' : 'denied']);
     if (!r.rowCount) return c.json({ error: { code: 'expired', message: 'This request was already answered, or has expired.' } }, 400);
