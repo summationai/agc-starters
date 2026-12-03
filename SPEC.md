@@ -35,7 +35,7 @@ The same UI is shared by every stack. TypeScript and Python serve their API in t
 
 ## 2. Build
 
-- **BLD-1:** Web has no Dockerfile and builds with agent.cloud's default Node or Python image. Rust's `api/Dockerfile` builds both Rust binaries with digest-pinned `rust:1.99.1`, `cargo build --release --locked` and `SQLX_OFFLINE=true` against committed `.sqlx/` metadata; the slim runtime is non-root. Mirrors use the machine's Cargo (RUST-1 through RUST-4), with no `rust-toolchain.toml`. `LINT:no-dockerfile`, `CONF:build`
+- **BLD-1:** Web has no Dockerfile and builds with agent.cloud's default Node or Python image. Rust's `api/Dockerfile` builds both Rust binaries with digest-pinned `rust:1.99.1`, `cargo build --release --locked --offline` and `SQLX_OFFLINE=true` against committed `.sqlx/` metadata. It uses the pre-fetched `.agc-cargo/registry/` when supplied, otherwise it runs `cargo fetch --locked` first (agent-cloud RUST-5). The slim runtime is non-root. Mirrors use the machine's Cargo (RUST-1 through RUST-4), with no `rust-toolchain.toml`. `LINT:no-dockerfile`, `CONF:build`
 - **BLD-2:** The image builds everything it runs, including the UI bundle. Build outputs (`dist/`, `build/`, `.venv/`, `node_modules/`) are in `.gitignore` and are never committed: `agc ship` sends only files git tracks or would track (`git ls-files --cached --others --exclude-standard`), so an ignored artifact is never shipped. `LINT:build-outputs`, `CONF:build`
 - **BLD-3:** Dependencies are locked (`package-lock.json`, `uv.lock`, Rust `api/Cargo.lock`), and the image installs them frozen. `LINT:lockfile`
 - **BLD-4:** The build needs no secrets and no network beyond the language's package registry. `CONF:build` (built with the fake platform unreachable)
