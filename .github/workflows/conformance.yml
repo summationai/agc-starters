@@ -53,7 +53,7 @@ jobs:
         env:
           SQLX_OFFLINE: 'true'
         run: |
-          rustup default 1.99.1
+          command -v cargo && command -v rustc || { echo 'This runner needs Cargo and rustc on PATH.' >&2; exit 1; }
           cargo test --locked --manifest-path api/Cargo.toml
           cargo build --locked --manifest-path api/Cargo.toml
           docker run -d --rm --name rust-unit-db -p 127.0.0.1:5432:5432 \
