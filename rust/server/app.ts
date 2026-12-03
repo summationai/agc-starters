@@ -94,7 +94,12 @@ api(app, 'post', '/api/notes', { summary: 'Add a note with a title. Each new not
 });
 
 api(app, 'delete', '/api/notes/:id', { summary: 'Delete one of your notes, by its id. It can\u2019t be undone.' }, async (c) => {
-  return forwardApi('DELETE', `/api/notes/${encodeURIComponent(c.req.param('id') ?? '')}`, signedIn(c).id);
+  const user = signedIn(c);
+  const id = c.req.param('id') ?? '';
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+    return c.json({ error: { code: 'not_found', message: 'No such note.' } }, 404);
+  }
+  return forwardApi('DELETE', `/api/notes/${id}`, user.id);
 });
 
 // Only for agent.cloud's conformance suite: an error and a slow request, to prove logging and graceful shutdown.

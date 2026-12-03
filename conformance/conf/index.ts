@@ -167,9 +167,12 @@ export async function conform(stack: Stack, opts: { dev: boolean; log: (m: strin
         checks.push(r);
         await sleep(500);
       }
+      const apiHealth = api ? await env.inNetwork(['node', '-e',
+        `fetch('${api.url}/api/health', { signal: AbortSignal.timeout(2000) }).then(r => process.exit(r.status === 200 ? 0 : 1), () => process.exit(2))`,
+      ]) : undefined;
       await env.unpauseDb();
-      const ok = readyMs <= 30_000 && checks.every((s) => s === 200);
-      set('CONF:health', (ok ? pass : fail)(`ready in ${(readyMs / 1000).toFixed(1)} s; with the database frozen, health answered ${checks.join(', ')}`));
+      const ok = readyMs <= 30_000 && checks.every((s) => s === 200) && (!apiHealth || apiHealth.code === 0);
+      set('CONF:health', (ok ? pass : fail)(`ready in ${(readyMs / 1000).toFixed(1)} s; with the database frozen, web health answered ${checks.join(', ')}${apiHealth ? `; private API ${apiHealth.code === 0 ? 200 : 'did not answer 200'}` : ''}`));
     }
 
     // PROC-1: reached from another container, by its network name.
@@ -597,9 +600,10 @@ export async function conform(stack: Stack, opts: { dev: boolean; log: (m: strin
       set('CONF:jobs-idle', (ok ? pass : fail)(`idle gaps between claims: ${gaps.map((g) => g.toFixed(1)).join(', ') || 'none seen'} s (should grow to about 4); worker connections in ${held.filter((n) => n === 0).length} of 12 idle samples: none; a new job emailed ${got ? `${((got - t0) / 1000).toFixed(1)} s` : 'never'} after it was created, then ${fast} quick polls`));
     }
 
-    // JOB-5: a request's own job runs at once, from the web process, and the worker is its backstop.
+    // JOB-5: the serving process runs a request's job at once; the worker is its backstop.
     {
-      // With the worker stopped, only the web process can send the note's email: within 5 s of the answer.
+      const promptRole = api ? 'private API' : 'web process';
+      // With the worker stopped, only the prompt runner can send the note's email, within 5 s of the answer.
       await env.stop(worker, 60);
       const r = await req(env, web, jar, 'POST', '/api/notes', { title: `Prompt ${tag()}` });
       const id = (r.json as { id?: string } | null)?.id ?? '';
@@ -624,14 +628,14 @@ export async function conform(stack: Stack, opts: { dev: boolean; log: (m: strin
       await env.kill(stuckApi?.container ?? stuck);
       if (stuckApi) await env.stop(stuck, 30);
       await env.start(worker);
-      opts.log('waiting for the killed web process\u2019s lease to lapse (up to 90 s)\u2026');
+      opts.log(`waiting for the killed ${promptRole}’s lease to lapse (up to 90 s)…`);
       const back = owned ? await until(90_000, async () => ((await env.mail()).some((m) => m.key === `note-${id2}/created`) ? true : undefined), 1000) : undefined;
       const sent = (await env.mail()).filter((m) => m.key === `note-${id2}/created`);
       const ok = r.status === 201 && took !== undefined && !s.problem && r2?.status === 201 && !!owned && !!back && sent.length === 1 && sent[0]!.attempts === 1;
       const second = s.problem ?? (r2?.status !== 201 ? `the second web process answered ${r2?.status}`
-        : !owned ? 'the second web process never held the job\u2019s lease with its send open'
-          : `the web process killed mid-send left its job to the worker, which sent it ${sent.length} time(s)${back ? '' : ' (not within 90 s)'}`);
-      set('CONF:jobs-prompt', (ok ? pass : fail)(`with the worker stopped, the web process emailed ${took === undefined ? 'nothing within 5 s' : `in ${(took / 1000).toFixed(1)} s`}; ${second}`));
+        : !owned ? 'the second release never held the job\u2019s lease with its send open'
+          : `the ${promptRole} killed mid-send left its job to the worker, which sent it ${sent.length} time(s)${back ? '' : ' (not within 90 s)'}`);
+      set('CONF:jobs-prompt', (ok ? pass : fail)(`with the worker stopped, the ${promptRole} emailed ${took === undefined ? 'nothing within 5 s' : `in ${(took / 1000).toFixed(1)} s`}; ${second}`));
     }
 
     // JOB-6: a worker deletes jobs done over 30 days ago when it starts, keeps newer and unfinished ones, and in a rehearsal
@@ -706,7 +710,7 @@ export async function conform(stack: Stack, opts: { dev: boolean; log: (m: strin
       const states = await Promise.all([web, worker, ...(api ? [api.container] : [])].map((c) => env.inspect(c)));
       const oom = states.some((s) => s.oom);
       const ok = restWeb < 256 && restWorker < 256 && restApi < 256 && busyWeb < 512 && busyApi < 512 && !oom;
-      set('CONF:memory', (ok ? pass : fail)(`at rest: web ${Math.round(restWeb)} MiB, worker ${Math.round(restWorker)} MiB; after the checks: web ${Math.round(busyWeb)} MiB${oom ? '; killed for memory' : ''}`));
+      set('CONF:memory', (ok ? pass : fail)(`at rest: web ${Math.round(restWeb)} MiB, worker ${Math.round(restWorker)} MiB${api ? `, API ${Math.round(restApi)} MiB` : ''}; after the checks: web ${Math.round(busyWeb)} MiB${api ? `, API ${Math.round(busyApi)} MiB` : ''}${oom ? '; killed for memory' : ''}`));
     }
 
     // PROC-8: nothing tried to write outside /tmp.

@@ -77,16 +77,17 @@ export async function dev(env: Env, log: (m: string) => void): Promise<Map<strin
     env.containers.push(apiName);
     const apiDev = (s.raw.service as { api: { dev: string } }).api.dev;
     await must('docker', ['run', '-d', '--name', apiName, '--network', `container:${webName}`, ...base.slice(2), ...envArgs,
-      '-e', `PORT=${env.apiPort}`, image, 'sh', '-c', `exec ${apiDev}`]);
+      // Keep the API out of DATA-8's count of the web process's ten pre-warmed sessions.
+      '-e', `DATABASE_URL=${env.databaseUrl}`, '-e', `PORT=${env.apiPort}`, image, 'sh', '-c', `exec ${apiDev}`]);
     privateApi = { name: apiName };
   }
   const published = Number(/:(\d+)\s*$/m.exec(await must('docker', ['port', webName, `${port}/tcp`]))?.[1] ?? 0);
   const web: Container = { name: webName, port: published };
   log('dev: waiting for the dev server (up to 3 minutes)…');
   const readyMs = await env.ready(web, 180_000);
-  const privateBody = async () => (await run('docker', ['exec', privateApi!.name, 'node', '-e',
-    `fetch('http://127.0.0.1:${env.apiPort}${d.reload.api?.url ?? '/api/health'}').then(async r => console.log(await r.text()), () => process.exit(1))`,
-  ], { timeoutMs: 3000 })).stdout;
+  const privateBody = async () => must('docker', ['exec', privateApi!.name, 'node', '-e',
+    `fetch('http://127.0.0.1:${env.apiPort}${d.reload.api?.url ?? '/api/health'}').then(async r => { if (!r.ok) process.exit(1); console.log(await r.text()); }, () => process.exit(1))`,
+  ], { timeoutMs: 3000 });
   if (privateApi && !await until(60_000, async () => (await privateBody()).includes('ok') || undefined, 250)) {
     out.set('CONF:dev-routes', fail(`private dev API never answered: ${(await env.logs(privateApi)).slice(-6).join(' | ')}`));
     return out;
