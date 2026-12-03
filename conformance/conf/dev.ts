@@ -71,25 +71,24 @@ export async function dev(env: Env, log: (m: string) => void): Promise<Map<strin
   const webName = name('devweb');
   env.containers.push(webName);
   await must('docker', ['run', '-d', '--name', webName, ...base, ...envArgs, '-p', `127.0.0.1::${port}`, image, 'sh', '-c', `mkdir -p "$HOME" && ${s.app.web.dev}`]);
-  let privateApi: Container | undefined;
   if (s.rust) {
-    const apiName = name('devapi');
-    env.containers.push(apiName);
     const apiDev = (s.raw.service as { api: { dev: string } }).api.dev;
-    await must('docker', ['run', '-d', '--name', apiName, '--network', `container:${webName}`, ...base.slice(2), ...envArgs,
+    // PSVC-17: native dev processes share one network namespace; the private API binds loopback there.
+    await must('docker', ['exec', '-d', ...envArgs,
       // Keep the API out of DATA-8's count of the web process's ten pre-warmed sessions.
-      '-e', `DATABASE_URL=${env.databaseUrl}`, '-e', `PORT=${env.apiPort}`, image, 'sh', '-c', `exec ${apiDev}`]);
-    privateApi = { name: apiName };
+      '-e', `DATABASE_URL=${env.databaseUrl}`, '-e', `PORT=${env.apiPort}`, webName,
+      'sh', '-c', `exec ${apiDev} >/tmp/private-api.log 2>&1`]);
   }
   const published = Number(/:(\d+)\s*$/m.exec(await must('docker', ['port', webName, `${port}/tcp`]))?.[1] ?? 0);
   const web: Container = { name: webName, port: published };
   log('dev: waiting for the dev server (up to 3 minutes)…');
   const readyMs = await env.ready(web, 180_000);
-  const privateBody = async () => must('docker', ['exec', privateApi!.name, 'node', '-e',
+  const privateBody = async () => must('docker', ['exec', webName, 'node', '-e',
     `fetch('http://127.0.0.1:${env.apiPort}${d.reload.api?.url ?? '/api/health'}').then(async r => { if (!r.ok) process.exit(1); console.log(await r.text()); }, () => process.exit(1))`,
   ], { timeoutMs: 3000 });
-  if (privateApi && !await until(60_000, async () => (await privateBody()).includes('ok') || undefined, 250)) {
-    out.set('CONF:dev-routes', fail(`private dev API never answered: ${(await env.logs(privateApi)).slice(-6).join(' | ')}`));
+  if (s.rust && !await until(60_000, async () => (await privateBody()).includes('ok') || undefined, 250)) {
+    const log = await run('docker', ['exec', webName, 'tail', '-n', '6', '/tmp/private-api.log']);
+    out.set('CONF:dev-routes', fail(`private dev API never answered: ${log.stdout.trim()}`));
     return out;
   }
   if (readyMs === undefined) {
@@ -124,9 +123,9 @@ export async function dev(env: Env, log: (m: string) => void): Promise<Map<strin
 
     // DEV-3, then DEV-2: a server save may restart the whole dev process, so the UI's turn comes first.
     out.set('CONF:reload-ui', await reloadHttp(env, web, d.reload.ui));
-    const webReload = await reloadHttp(env, web, privateApi ? d.reload.web : d.reload.api);
-    out.set('CONF:reload-api', privateApi && d.reload.api && webReload.outcome === 'pass'
-      ? await timedReload(privateApi, d.reload.api, privateBody, () => {}) : webReload);
+    const webReload = await reloadHttp(env, web, s.rust ? d.reload.web : d.reload.api);
+    out.set('CONF:reload-api', s.rust && d.reload.api && webReload.outcome === 'pass'
+      ? await timedReload(web, d.reload.api, privateBody, () => {}) : webReload);
     const restarted = (await sessions()).filter(({ pid }) => !initial.has(pid)).length;
     out.set('CONF:mirror-pool', (initial.size === 10 && restarted === 10 ? pass : fail)(`idle web connections before use: ${initial.size} at first readiness, ${restarted} new after API reload (expected 10 each)`));
   }

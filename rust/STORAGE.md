@@ -29,7 +29,9 @@ sqlx::query("INSERT INTO uploads (user_id, key) VALUES ($1, $2)")
 let owns: bool = sqlx::query_scalar(
     "SELECT EXISTS (SELECT 1 FROM uploads WHERE user_id = $1 AND key = $2)"
 ).bind(who.id).bind(&key).fetch_one(&app.pool).await?;
-match sign_download(&key, async { owns }).await? {
+// Return 403 before calling the helper when the caller doesn't own this row.
+if !owns { return Err(forbidden()); }
+match sign_download(&key, async { true }).await? {
     Download::Signed(url) => { /* 200 JSON {url}, Cache-Control: no-store */ }
     Download::Refused { status, code, message } => {
         /* status and JSON {error: {code, message}}, Cache-Control: no-store */

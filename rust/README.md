@@ -28,6 +28,6 @@ SQLX_OFFLINE=true cargo test --locked --manifest-path api/Cargo.toml
 npm run typecheck && npm test
 ```
 
-The web's database-backed tests use `createdb` on a disposable local Postgres that your user can access. For a changed SQLx query, apply migrations to a disposable database and regenerate `.sqlx/` metadata from `api/`: set `DATABASE_URL` to that database, unset `SQLX_OFFLINE`, and run `SQLX_OFFLINE_DIR="$PWD/.sqlx" cargo check --locked`. Commit the changed metadata with the query (remove metadata for queries you removed).
+The web's database-backed tests use `createdb` on a disposable local Postgres that your user can access. For a changed SQLx query, apply migrations to a disposable database and regenerate `.sqlx/` metadata from `api/`: set `DATABASE_URL` to that database and run `SQLX_OFFLINE=false SQLX_OFFLINE_DIR="$PWD/.sqlx" cargo check --locked`. Normal builds use the committed metadata even when a mirror sets `DATABASE_URL`. Commit the changed metadata with the query (remove metadata for queries you removed).
 
 The private `api/Dockerfile` builds both binaries. It uses a trusted `.agc-cargo/registry/` build input when supplied or fetches from crates.io in a normal release before compiling offline. Do not commit the registry or build outputs.
