@@ -357,7 +357,7 @@ def test_amcp_7_a_person_agent_cloud_no_longer_lets_in_loses_their_agents_at_the
             self.send_response(404 if self.path.startswith("/users/") else 500)
             self.end_headers()
 
-        def log_message(self, *_: object) -> None:
+        def log_message(self, format: str, *args: object) -> None:
             pass
 
     fake = http.server.HTTPServer(("127.0.0.1", 0), Fake)
@@ -447,7 +447,7 @@ class _Fake(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
-    def log_message(self, *_: object) -> None:
+    def log_message(self, format: str, *args: object) -> None:
         pass
 
 
@@ -501,7 +501,7 @@ class _SlowDemoter(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
-    def log_message(self, *_: object) -> None:
+    def log_message(self, format: str, *args: object) -> None:
         pass
 
 
@@ -639,7 +639,7 @@ class _Held(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
-    def log_message(self, *_: object) -> None:
+    def log_message(self, format: str, *args: object) -> None:
         pass
 
 

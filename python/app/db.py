@@ -2,7 +2,7 @@
 database's certificate against the system's CAs (agent.cloud sets PGSSLROOTCERT=system). Never set a host, password or
 TLS option of your own."""
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from time import monotonic
 
@@ -43,7 +43,7 @@ def warm_pool() -> None:
 
 
 @contextmanager
-def tx() -> Iterator[psycopg.Connection[DictRow]]:
+def tx() -> Generator[psycopg.Connection[DictRow], None, None]:
     """Everything written inside lands together, or nothing does."""
     with pool.connection() as conn, conn.transaction():
         yield conn

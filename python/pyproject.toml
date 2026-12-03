@@ -17,7 +17,7 @@ dev = [
   "watchfiles>=0.24",
   "pytest>=8",
   "ruff>=0.6",
-  "pyright>=1.1.380",
+  "ty>=1.0,<2",
 ]
 
 [tool.uv]
@@ -31,9 +31,9 @@ target-version = "py312"
 select = ["E", "F", "I", "B", "UP", "S"]
 ignore = ["S101"]
 
-[tool.pyright]
+[tool.ty.src]
 include = ["app", "tests"]
-typeCheckingMode = "basic"
-pythonVersion = "3.12"
-venvPath = "."
-venv = ".venv"
+
+[tool.ty.environment]
+python-version = "3.12"
+python = ".venv"
