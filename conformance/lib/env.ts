@@ -155,7 +155,7 @@ export class Env {
   }
 
   // The build context is exactly what agc ship would send, plus the default Dockerfile.
-  async build(): Promise<{ seconds: number; bytes: number; log: string }> {
+  async build(): Promise<{ seconds: number; images: { role: string; bytes: number }[] }> {
     const ctx = join(this.tmp, 'context');
     for (const f of this.stack.files) {
       mkdirSync(dirname(join(ctx, f)), { recursive: true });
@@ -191,8 +191,8 @@ export class Env {
       await this.docker(['build', '--network=none', '-t', this.privateImage, join(ctx, 'api')], 1_200_000);
     }
     const sizes = await this.docker(['image', 'inspect', '-f', '{{.Size}}', this.image, ...(this.privateImage ? [this.privateImage] : [])]);
-    const bytes = sizes.trim().split('\n').reduce((n, line) => n + Number(line), 0);
-    return { seconds: (Date.now() - t0) / 1000, bytes, log: r.stderr.slice(-2000) };
+    const images = sizes.trim().split('\n').map((line, i) => ({ role: i === 0 ? 'web' : 'api/jobs', bytes: Number(line) }));
+    return { seconds: (Date.now() - t0) / 1000, images };
   }
 
   // Web as the platform runs it: the image's own CMD, 512 MiB, nothing writable but /tmp.

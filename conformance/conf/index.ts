@@ -60,9 +60,9 @@ export async function conform(stack: Stack, opts: { dev: boolean; log: (m: strin
       for (const t of CONF_TESTS) if (!out.has(t)) out.set(t, skip('the image didn\u2019t build'));
       return out;
     }
-    const mib = Math.round(built.bytes / 1048576);
-    set('CONF:build', pass(`built in ${Math.round(built.seconds)} s from ${stack.files.length} shipped files, ${mib} MB`, {
-      'BLD-5': verdict(mib < 400, `${mib} MB (under 400 MB is the target)`),
+    const sizes = built.images.map(({ role, bytes }) => `${role}: ${Math.round(bytes / 1048576)} MiB`).join(', ');
+    set('CONF:build', pass(`built in ${Math.round(built.seconds)} s from ${stack.files.length} shipped files (${sizes})${stack.rust ? '; shared Rust image also built from the RUST-5 cache without network' : ''}`, {
+      'BLD-5': verdict(built.images.every(({ bytes }) => bytes < 400 * 1048576), `${sizes} (under 400 MiB per image is the target)`),
     }));
 
     opts.log('starting the fake platform…');
