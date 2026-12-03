@@ -9,11 +9,12 @@ import { run } from './sh.ts';
 
 export type Language = 'node' | 'python';
 export interface Reload { file: string; find: string; replace: string; url?: string; expect: string }
-export interface Descriptor { setup?: string; storageTest?: string; reload: { api?: Reload; ui?: Reload; worker?: Reload } }
+export interface Descriptor { setup?: string; storageTest?: string; reload: { api?: Reload; ui?: Reload; worker?: Reload; web?: Reload } }
 export interface Stack {
   dir: string;
   name: string;
-  language: Language;
+  language: Language; // the default web image
+  rust: boolean;
   raw: Record<string, unknown>; // agentcloud.toml as parsed
   app: AppConfig;
   descriptor: Descriptor;
@@ -37,7 +38,7 @@ export async function shippedFiles(dir: string): Promise<string[]> {
     return out.stdout.split('\0').filter((f) => f && existsSync(join(dir, f)) && !statSync(join(dir, f)).isDirectory()).sort();
   }
   const walk = (d: string): string[] => readdirSync(d).flatMap((n) => {
-    if (n === '.git' || n === 'node_modules' || n === '.venv') return [];
+    if (n === '.git' || n === 'node_modules' || n === '.venv' || n === 'target' || n === '.cargo-home' || n === 'dist') return [];
     const full = join(d, n);
     return statSync(full).isDirectory() ? walk(full) : [relative(dir, full)];
   });
@@ -58,11 +59,12 @@ export async function readStack(dir: string): Promise<Stack> {
       ? { file: t.file, find: t.find, replace: t.replace, expect: t.expect, ...(typeof t.url === 'string' ? { url: t.url } : {}) } : undefined;
   };
   const r = table(d.reload);
+  const rust = existsSync(join(dir, 'api/Cargo.toml'));
   const setup = table(d.dev).setup;
   const storageTest = table(d.storage).test;
   return {
-    dir, name: String(table(raw.app).name ?? ''), language, raw, app: appConfig({ path: manifestPath, app: table(raw.app) as { name?: string }, raw }),
-    descriptor: { ...(typeof setup === 'string' ? { setup } : {}), ...(typeof storageTest === 'string' ? { storageTest } : {}), reload: { api: reload(r.api), ui: reload(r.ui), worker: reload(r.worker) } },
+    dir, name: String(table(raw.app).name ?? ''), language, rust, raw, app: appConfig({ path: manifestPath, app: table(raw.app) as { name?: string }, raw }),
+    descriptor: { ...(typeof setup === 'string' ? { setup } : {}), ...(typeof storageTest === 'string' ? { storageTest } : {}), reload: { api: reload(r.api), ui: reload(r.ui), worker: reload(r.worker), web: reload(r.web) } },
     files: await shippedFiles(dir),
   };
 }

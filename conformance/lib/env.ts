@@ -5,12 +5,12 @@
 // The harness reaches each through a port published on 127.0.0.1, and rewrites the in-network addresses the app sees
 // (http://platform:8099, http://app:<port>) to those, so agc's own runFlow can drive a sign-in end to end.
 import { randomBytes } from 'node:crypto';
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
-import { dockerfileFor, forwarding } from '../images/index.ts';
+import { dockerfileFor, forwarding, rustBuilderImage } from '../images/index.ts';
 import { LEDGER, listMigrations } from '../vendor/agc/migrations.ts';
 import { must, run, sleep, until } from './sh.ts';
 import type { Stack } from './stack.ts';
@@ -31,6 +31,9 @@ export class Env {
   readonly password = randomBytes(12).toString('hex');
   readonly containers: string[] = [];
   image = '';
+  privateImage = '';
+  get apiPort() { return Number((this.stack.raw.service as { api: { port: number } }).api.port); }
+  get apiUrl() { return `http://api-${this.id}:${this.apiPort}`; }
   dbPort = 0;
   platformPort = 0;
   private ca = '';
@@ -47,6 +50,7 @@ export class Env {
     return {
       PORT: String(this.stack.app.web.port), DATABASE_URL: this.databaseUrl,
       NODE_EXTRA_CA_CERTS: '/certs/ca.pem', SSL_CERT_FILE: '/certs/ca.pem', // the throwaway CA, as Neon's is trusted in production
+      ...(this.stack.rust ? { AGC_SERVICE_API_URL: this.apiUrl } : {}),
       ...(this.stack.language === 'python' ? { PGSSLROOTCERT: 'system' } : {}),
       AGC_EMAIL_URL: `${PLATFORM}/email/v1/messages`, AGC_EMAIL_TOKEN: EMAIL_TOKEN,
       AGC_AUTH_URL: this.authUrl, AGC_AUTH_TOKEN: AUTH_TOKEN,
@@ -169,7 +173,25 @@ export class Env {
     const t0 = Date.now();
     const r = await run('docker', ['build', '-t', this.image, ctx], { timeoutMs: 1_200_000 });
     if (r.code !== 0) throw Object.assign(new Error('the image didn’t build'), { log: (r.stderr || r.stdout).split('\n').slice(-30).join('\n') });
-    const bytes = Number((await this.docker(['image', 'inspect', '-f', '{{.Size}}', this.image])).trim());
+    if (this.stack.rust) {
+      this.privateImage = `agc-conf-rust-${this.id}`;
+      const rust = await run('docker', ['build', '-t', this.privateImage, join(ctx, 'api')], { timeoutMs: 1_200_000 });
+      if (rust.code !== 0) throw Object.assign(new Error('the shared Rust image didn’t build'), { log: (rust.stderr || rust.stdout).split('\n').slice(-30).join('\n') });
+      // RUST-5: prefetch from manifests alone, stage only the registry, and build the same Dockerfile with no network for RUN.
+      const manifests = join(this.tmp, 'cargo-manifests');
+      const cargoHome = join(this.tmp, 'cargo-home');
+      mkdirSync(manifests);
+      mkdirSync(cargoHome);
+      for (const file of ['Cargo.toml', 'Cargo.lock']) copyFileSync(join(ctx, 'api', file), join(manifests, file));
+      const user = process.getuid ? ['--user', `${process.getuid()}:${process.getgid!()}`] : [];
+      await this.docker(['run', '--rm', ...user, '-v', `${manifests}:/manifests:ro`, '-v', `${cargoHome}:/cargo`,
+        '-e', 'CARGO_HOME=/cargo', '-w', '/manifests', rustBuilderImage(this.stack.dir), 'cargo', 'fetch', '--locked'], 600_000);
+      mkdirSync(join(ctx, 'api', '.agc-cargo'));
+      renameSync(join(cargoHome, 'registry'), join(ctx, 'api', '.agc-cargo', 'registry'));
+      await this.docker(['build', '--network=none', '-t', this.privateImage, join(ctx, 'api')], 1_200_000);
+    }
+    const sizes = await this.docker(['image', 'inspect', '-f', '{{.Size}}', this.image, ...(this.privateImage ? [this.privateImage] : [])]);
+    const bytes = sizes.trim().split('\n').reduce((n, line) => n + Number(line), 0);
     return { seconds: (Date.now() - t0) / 1000, bytes, log: r.stderr.slice(-2000) };
   }
 
@@ -184,13 +206,36 @@ export class Env {
     return { name: full, port: await this.publishedPort(full, port) };
   }
 
-  // The worker as the platform runs it: the same image, its command under the signal wrapper.
+  // Rust API: no published port; its own release reaches it by name on the private network.
+  async api(name = 'api', env: Record<string, string> = this.appEnv()): Promise<{ container: Container; url: string }> {
+    const container = await this.privateProcess(name, { ...env, PORT: String(this.apiPort) });
+    const url = `http://${container.name}:${this.apiPort}`;
+    const ready = await until(30_000, async () => (await this.inNetwork(['node', '-e',
+      `fetch(${JSON.stringify(`${url}/api/health`)}, { signal: AbortSignal.timeout(2000) }).then(r => process.exit(r.ok ? 0 : 1), () => process.exit(2))`,
+    ])).code === 0 || undefined, 250);
+    if (!ready) throw new Error(`private API did not become ready: ${(await this.logs(container)).slice(-4).join(' | ')}`);
+    return { container, url };
+  }
+
+  // The worker as the platform runs it: a command under the signal wrapper, on the shared Rust image for Rust.
   async worker(name: string, env: Record<string, string> = this.appEnv()): Promise<Container> {
+    if (this.stack.rust) {
+      const { PORT: _port, ...workerEnv } = env;
+      const command = (this.stack.raw.service as { jobs: { command: string } }).jobs.command;
+      return this.privateProcess(name, workerEnv, command);
+    }
+    return this.process(name, env, this.image, this.stack.app.worker!.command);
+  }
+
+  private privateProcess(name: string, env: Record<string, string>, command?: string) {
+    return this.process(name, env, this.privateImage, command);
+  }
+  private async process(name: string, env: Record<string, string>, image: string, command?: string): Promise<Container> {
     const full = `${name}-${this.id}`;
     this.containers.push(full);
     await this.docker(['run', '-d', '--name', full, '--network', this.net, '--memory', '512m', '--memory-swap', '512m', '--read-only',
       '--tmpfs', '/tmp:rw,size=64m', '-v', `${this.certs}:/certs:ro`, ...Object.entries(env).flatMap(([k, v]) => ['-e', `${k}=${v}`]),
-      this.image, ...forwarding(this.stack.app.worker!.command)]);
+      image, ...(command ? forwarding(command) : [])]);
     return { name: full };
   }
 
@@ -278,6 +323,7 @@ export class Env {
     for (const c of this.containers.reverse()) await run('docker', ['rm', '-f', '-v', c]);
     await run('docker', ['network', 'rm', this.net]);
     if (this.image) await run('docker', ['image', 'rm', '-f', this.image]);
+    if (this.privateImage) await run('docker', ['image', 'rm', '-f', this.privateImage]);
     rmSync(this.tmp, { recursive: true, force: true });
   }
 }

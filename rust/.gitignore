@@ -1,0 +1,7 @@
+node_modules/
+dist/
+target/
+.cargo-home/
+.agc-cargo/
+*.log
+.env*

@@ -38,7 +38,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        stack: [typescript, python]
+        stack: [typescript, python, rust]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -47,6 +47,21 @@ jobs:
         if: matrix.stack == 'typescript'
         working-directory: typescript
         run: npm ci && npx tsc --noEmit && npm test
+      - name: the stack's own checks (Rust and Hono)
+        if: matrix.stack == 'rust'
+        working-directory: rust
+        env:
+          SQLX_OFFLINE: 'true'
+        run: |
+          rustup default 1.99.1
+          cargo test --locked --manifest-path api/Cargo.toml
+          cargo build --locked --manifest-path api/Cargo.toml
+          docker run -d --rm --name rust-unit-db -p 127.0.0.1:5432:5432 \
+            -e POSTGRES_USER=runner -e POSTGRES_HOST_AUTH_METHOD=trust postgres:18
+          trap 'docker rm -f rust-unit-db' EXIT
+          export PGHOST=127.0.0.1 PGUSER=runner
+          timeout 60 bash -c 'until pg_isready; do sleep 1; done'
+          npm ci && npm run typecheck && npm test
       - uses: astral-sh/setup-uv@v6
         if: matrix.stack == 'python'
       - name: the stack's own checks (Python)

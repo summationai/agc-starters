@@ -1,0 +1,33 @@
+# For agent.cloud's starter conformance suite only (which files its reload tests edit); `agc init` doesn't copy it.
+[dev]
+setup = "npm ci && cargo build --locked --manifest-path api/Cargo.toml"
+
+[reload.api]
+file = "api/src/bin/api.rs"
+find = '"status": "ok"'
+replace = '"status": "reloaded"'
+url = "/api/health"
+expect = "reloaded"
+
+[reload.web]
+file = "server/app.ts"
+find = "status: 'ok'"
+replace = "status: 'reloaded'"
+url = "/api/health"
+expect = "reloaded"
+
+[reload.ui]
+file = "web/src/App.tsx"
+find = "is ready to build"
+replace = "is ready to rebuild"
+url = "/src/App.tsx"
+expect = "is ready to rebuild"
+
+[reload.worker]
+file = "api/src/bin/jobs.rs"
+find = "worker ready"
+replace = "worker reloaded"
+expect = "worker reloaded"
+
+[storage]
+test = "SQLX_OFFLINE=true cargo test --locked --manifest-path api/Cargo.toml --lib storage::tests"

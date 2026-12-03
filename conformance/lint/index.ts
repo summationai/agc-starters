@@ -10,9 +10,9 @@ import type { Stack } from '../lib/stack.ts';
 
 const table = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 const read = (s: Stack, f: string) => readFileSync(join(s.dir, f), 'utf8');
-const SOURCE = /\.(?:[cm]?[jt]sx?|py)$/;
+const SOURCE = /\.(?:[cm]?[jt]sx?|py|rs)$/;
 // The app's own code: what runs, not its tests, build output, migrations or the conformance descriptor.
-const sources = (s: Stack) => s.files.filter((f) => SOURCE.test(f) && !/(^|\/)(node_modules|dist|build|\.venv|tests?|__tests__|migrations)\//.test(f) && !/\.(test|spec)\.[^.]+$/.test(f)
+const sources = (s: Stack) => s.files.filter((f) => SOURCE.test(f) && !/(^|\/)(node_modules|dist|build|target|\.cargo-home|\.venv|tests?|__tests__|migrations)\//.test(f) && !/\.(test|spec)\.[^.]+$/.test(f)
   && statSync(join(s.dir, f)).size < 512 * 1024);
 const grep = (s: Stack, re: RegExp) => sources(s).filter((f) => re.test(read(s, f)));
 
@@ -79,15 +79,23 @@ export const lint: Record<string, (s: Stack) => TestResult> = {
   },
   'LINT:manifest': (s) => {
     const web = table(table(s.raw.service).web);
-    const worker = table(table(s.raw.service).worker);
+    const services = table(s.raw.service);
+    const worker = table(services[s.rust ? 'jobs' : 'worker']);
+    const api = table(services.api);
     const db = table(table(s.raw.data).db);
     const missing = [
       typeof table(s.raw.app).name === 'string' ? '' : '[app] name',
       typeof web.port === 'number' ? '' : '[service.web] port',
       typeof web.dev === 'string' ? '' : '[service.web] dev',
       typeof web.health === 'string' ? '' : '[service.web] health',
-      typeof worker.command === 'string' ? '' : '[service.worker] command',
-      typeof worker.dev === 'string' ? '' : '[service.worker] dev',
+      typeof worker.command === 'string' ? '' : 'worker/jobs command',
+      typeof worker.dev === 'string' ? '' : 'worker/jobs dev',
+      ...(s.rust ? [
+        services.worker === undefined ? '' : 'must omit [service.worker]',
+        api.build === 'api' && worker.build === api.build ? '' : 'one shared private build = "api"',
+        Number.isInteger(api.port) && Number(api.port) > 0 && Number(api.port) <= 65535 && api.health === '/api/health' && typeof api.dev === 'string' ? '' : 'private API port, health and dev',
+        api.paths === undefined && worker.paths === undefined && worker.port === undefined && worker.health === undefined ? '' : 'no public paths or jobs port/health',
+      ] : []),
       db.env === 'DATABASE_URL' ? '' : '[data.db] env = "DATABASE_URL"',
       db.migrations === 'migrations/' ? '' : '[data.db] migrations = "migrations/"',
     ].filter(Boolean);
@@ -119,21 +127,28 @@ export const lint: Record<string, (s: Stack) => TestResult> = {
 
   'LINT:no-dockerfile': (s) => {
     const found = s.files.filter((f) => /^(Dockerfile|Containerfile)(\..*)?$/i.test(f));
-    return found.length ? fail(`${found.join(', ')} would replace agent.cloud's default image`) : pass('no Dockerfile: agent.cloud builds it with its default image');
+    if (found.length) return fail(`${found.join(', ')} would replace agent.cloud's default web image`);
+    if (!s.rust) return pass('no Dockerfile: agent.cloud builds it with its default image');
+    const file = s.files.includes('api/Dockerfile') ? read(s, 'api/Dockerfile') : '';
+    const ok = /^FROM rust:1\.99\.1@sha256:[0-9a-f]{64} AS /m.test(file)
+      && /^RUN --network=none cargo build --release --locked --offline$/m.test(file) && /^ENV SQLX_OFFLINE=true$/m.test(file)
+      && /^USER [1-9]\d*:[1-9]\d*$/m.test(file) && s.files.some((f) => f.startsWith('api/.sqlx/query-'))
+      && !s.files.some((f) => /(^|\/)rust-toolchain(?:\.toml)?$/.test(f));
+    return (ok ? pass : fail)('Rust needs the pinned, locked offline SQLx API Dockerfile, non-root runtime, and machine toolchain on mirrors');
   },
 
   'LINT:build-outputs': (s) => {
     const ignore = existsSync(join(s.dir, '.gitignore')) ? read(s, '.gitignore') : '';
-    const want = ['node_modules', 'dist', ...(s.language === 'python' ? ['.venv'] : [])];
+    const want = ['node_modules', 'dist', ...(s.language === 'python' ? ['.venv'] : []), ...(s.rust ? ['target', '.cargo-home'] : [])];
     const unignored = want.filter((w) => !new RegExp(`^/?${w.replace('.', '\\.')}/?\\s*$`, 'm').test(ignore) && !new RegExp(`(^|/)${w.replace('.', '\\.')}/?\\s*$`, 'm').test(ignore));
-    const shipped = s.files.filter((f) => /(^|\/)(node_modules|dist|build|\.venv)\//.test(f));
+    const shipped = s.files.filter((f) => /(^|\/)(node_modules|dist|build|target|\.cargo-home|\.venv)\//.test(f));
     return unignored.length || shipped.length
       ? fail([unignored.length ? `.gitignore doesn't list ${unignored.join(', ')}` : '', shipped.length ? `would ship build output: ${shipped.slice(0, 3).join(', ')}` : ''].filter(Boolean).join('; '))
       : pass(`.gitignore lists ${want.join(', ')}, and no build output would ship`);
   },
 
   'LINT:lockfile': (s) => {
-    const need = [...(existsSync(join(s.dir, 'package.json')) ? ['package-lock.json'] : []), ...(s.language === 'python' ? ['uv.lock'] : [])];
+    const need = [...(existsSync(join(s.dir, 'package.json')) ? ['package-lock.json'] : []), ...(s.language === 'python' ? ['uv.lock'] : []), ...(s.rust ? ['api/Cargo.lock'] : [])];
     const missing = need.filter((f) => !s.files.includes(f));
     return missing.length ? fail(`${missing.join(', ')} isn't committed`) : pass(`${need.join(' and ')} committed`);
   },
@@ -292,6 +307,7 @@ export const lint: Record<string, (s: Stack) => TestResult> = {
     const problems: string[] = [];
     if (!existsSync(join(s.dir, 'conformance.toml'))) return fail('no conformance.toml');
     for (const [k, r] of Object.entries(s.descriptor.reload)) {
+      if (k === 'web' && !s.rust && !r) continue;
       if (!r) { problems.push(`[reload.${k}] missing or incomplete`); continue; }
       if (!existsSync(join(s.dir, r.file))) { problems.push(`${r.file} doesn't exist`); continue; }
       const n = read(s, r.file).split(r.find).length - 1;

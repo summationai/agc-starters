@@ -24,8 +24,8 @@ import { type Jar, req, signIn } from './http.ts';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const tag = () => randomBytes(4).toString('hex');
-const stackName = (s: Stack) => (s.language === 'python' ? 'python' : 'typescript');
-const starter = (s: Stack) => (s.language === 'python' ? 'Python starter' : 'TypeScript starter');
+const stackName = (s: Stack) => s.rust ? 'rust' : s.language === 'python' ? 'python' : 'typescript';
+const starter = (s: Stack) => s.rust ? 'Rust starter' : s.language === 'python' ? 'Python starter' : 'TypeScript starter';
 
 // ---- CONF:welcome-copy ------------------------------------------------------------------------------------------------
 
@@ -324,7 +324,8 @@ export async function welcomeApi(env: Env, log: (m: string) => void): Promise<Ma
   const raw = own();
   raw.app = { ...raw.app, name, started: SENTINEL };
   const service = (raw.service ?? {}) as Record<string, Record<string, unknown>>;
-  service.worker = { ...service.worker, command: `${String(service.worker?.command ?? 'true')} --conformance-secret ${SENTINEL}` };
+  const worker = s.rust ? 'jobs' : 'worker';
+  service[worker] = { ...service[worker], command: `${String(service[worker]?.command ?? 'true')} --conformance-secret ${SENTINEL}` };
   raw.service = service;
   const secretManifest = writeManifest('agentcloud.toml', raw);
   const startedRaw = own();
@@ -415,14 +416,14 @@ export async function welcomeApi(env: Env, log: (m: string) => void): Promise<Ma
     if (shape.length) p8.push(shape.join(', '));
     if (sec.json?.app !== name) p8.push(`app ${JSON.stringify(sec.json?.app)}, not the manifest\u2019s ${name}`);
     if (sec.json?.stack !== stackName(s)) p8.push(`stack ${JSON.stringify(sec.json?.stack)}`);
-    const leaks = [[SENTINEL, 'the sentinel'], [env.password, 'the database password'], [env.authUrl, 'AGC_AUTH_URL'], ['agca_conformance', 'AGC_AUTH_TOKEN'], ['agce_conformance', 'AGC_EMAIL_TOKEN'], ['platform:8099', 'a platform URL']]
+    const leaks = [[SENTINEL, 'the sentinel'], [env.password, 'the database password'], [env.authUrl, 'AGC_AUTH_URL'], ...(s.rust ? [[env.apiUrl, 'AGC_SERVICE_API_URL']] : []), ['agca_conformance', 'AGC_AUTH_TOKEN'], ['agce_conformance', 'AGC_EMAIL_TOKEN'], ['platform:8099', 'a platform URL']]
       .filter(([v]) => sec.text.includes(v!)).map(([, w]) => w);
     if (leaks.length) p8.push(`the answer carries ${leaks.join(', ')}`);
     const parts = (sec.json?.parts ?? {}) as Record<string, string>;
     const db = (sec.json?.database ?? {}) as Record<string, unknown>;
     if (parts.web !== 'running' || parts.api !== 'running') p10.push(`web ${parts.web}, api ${parts.api}`);
     if (parts.database !== 'running' || db.migrations !== ledger) p10.push(`database ${parts.database} with ${String(db.migrations)} migrations; the ledger has ${ledger}`);
-    if (parts.worker !== 'configured') p10.push(`worker ${parts.worker} with [service.worker] in the manifest`);
+    if (parts.worker !== 'configured') p10.push(`worker ${parts.worker} with a background jobs process in the manifest`);
     // APP-8, APP-15: `started` is "live" only for exactly that; the sentinel in `[app] started` is null and never echoed
     // (the leak check above), and the starter's own manifest, which has none, is null.
     const startedProblems: string[] = [];

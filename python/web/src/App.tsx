@@ -8,6 +8,7 @@ import { api, type PartState, type Welcome as Facts } from './api.ts';
 const STACKS = {
   typescript: { name: 'TypeScript starter', web: 'React 19 + Vite 8', api: 'Hono on Node 24', worker: 'a Node 24 worker' },
   python: { name: 'Python starter', web: 'React 19 + Vite 8', api: 'FastAPI on Python 3.12', worker: 'a Python 3.12 worker' },
+  rust: { name: 'Rust starter', web: 'React 19 + Vite 8', api: 'Axum on Rust', worker: 'a Rust jobs process' },
 } as const;
 const PROMPT = 'Turn this into [WHAT YOUR APP DOES]. People should be able to [THE FIRST THING THEY DO].';
 
@@ -114,7 +115,7 @@ export function Welcome({ facts, here, now, moving }: { facts: Facts | null; her
             <Wire n={1} />
             <Node name="Web" color="teal" state={facts?.parts.web} stackLine={stack.web}>Serves this page{run === 'mirror' ? ', reloading on save' : ''}.</Node>
             <Wire n={2} />
-            <Node name="API" color="pink" state={facts?.parts.api} stackLine={stack.api}><code>GET /api/welcome</code> answered.</Node>
+            <Node name="API" color="pink" state={facts?.parts.api} stackLine={stack.api}>{facts?.stack === 'rust' ? 'Checked through the private health endpoint.' : <><code>GET /api/welcome</code> answered.</>}</Node>
             <Wire n={3} />
             <Node name="Database" color="orange" state={facts?.parts.database} stackLine="Postgres 18">{facts ? databaseLine(facts, now) : null}</Node>
             <Wire n={4} rev />
