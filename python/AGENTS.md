@@ -13,7 +13,7 @@ uv sync && npm ci          install dependencies (once, and after uv.lock or pack
 agc up --detach            the app on your mirror: UI and API on one port, reloading on save
 uv run pytest              the app's own tests (agent.cloud's checks run separately: agc check)
 uv run ruff check . && uv run ruff format .   lint and format
-uv run pyright             type-check
+uv run ty check            type-check
 uv add <package>           a new dependency (commit uv.lock with it)
 ```
 

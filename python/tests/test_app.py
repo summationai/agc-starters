@@ -10,7 +10,7 @@ import socket
 import sys
 import time
 import tomllib
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from http.cookies import SimpleCookie
 from types import SimpleNamespace
@@ -350,7 +350,7 @@ def test_auth_1_callback_goes_back_to_the_kept_path(monkeypatch: pytest.MonkeyPa
             return None
 
     @contextmanager
-    def connection() -> Iterator[Conn]:
+    def connection() -> Generator[Conn, None, None]:
         yield Conn()
 
     monkeypatch.setattr(auth, "pool", SimpleNamespace(connection=connection))
@@ -390,7 +390,7 @@ def _pool(
             return SimpleNamespace(rowcount=int(claimed), fetchone=lambda: row)
 
     @contextmanager
-    def connection() -> Iterator[Conn]:
+    def connection() -> Generator[Conn, None, None]:
         yield Conn()
 
     clock = [0.0]
@@ -417,7 +417,7 @@ def _control(monkeypatch: pytest.MonkeyPatch, answer: int | Exception) -> tuple[
     read: list[str] = []
 
     @contextmanager
-    def stream(method: str, url: str, **kwargs: object) -> Iterator[_Answer]:
+    def stream(method: str, url: str, **kwargs: object) -> Generator[_Answer, None, None]:
         asked.append({"method": method, "url": url, **kwargs})
         if isinstance(answer, Exception):
             raise answer
@@ -504,7 +504,7 @@ def test_amcp_6_a_session_recheck_takes_the_role_agent_cloud_says(monkeypatch: p
             return SimpleNamespace(rowcount=1, fetchone=lambda: None)
 
     @contextmanager
-    def connection() -> Iterator[Conn]:
+    def connection() -> Generator[Conn, None, None]:
         yield Conn()
 
     class Answer:
@@ -514,7 +514,7 @@ def test_amcp_6_a_session_recheck_takes_the_role_agent_cloud_says(monkeypatch: p
             return [said]
 
     @contextmanager
-    def stream(method: str, url: str, **kwargs: object) -> Iterator[Answer]:
+    def stream(method: str, url: str, **kwargs: object) -> Generator[Answer, None, None]:
         yield Answer()
 
     monkeypatch.setattr(auth, "pool", SimpleNamespace(connection=connection))

@@ -13,6 +13,8 @@ agc check && agc ship
 
 You need uv and Node 24 (for the UI). `agc up` doesn't install dependencies: run `uv sync && npm ci` first.
 
+To switch an existing app to ty: (1) replace `pyright` with `ty>=1.0,<2` in the dev dependencies and run `uv lock`, (2) replace `[tool.pyright]` with the `[tool.ty.src]` and `[tool.ty.environment]` settings from the [starter's pyproject.toml](https://github.com/summationai/agc-starters/blob/main/python/pyproject.toml), and (3) replace `uv run pyright` with `uv run ty check` in `AGENTS.md` and any CI checks.
+
 ## Layout
 
 The server is `app/main.py` (routes), `auth.py` (sign-in), `worker.py` (jobs) and `db.py`. The UI is in `web/src/`, the same as the TypeScript starter's: the welcome page in `App.tsx` (its facts come from `app/welcome.py`, `GET /api/welcome`) and the Notes example in `Notes.tsx`. Both are yours to replace. Schema changes go in `migrations/`, and the checks in `agentcloud.toml`. AGENTS.md says how to add a route, a table or a job.

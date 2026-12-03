@@ -4,7 +4,7 @@ import asyncio
 import os
 import re
 import tomllib
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any
@@ -34,7 +34,7 @@ _ai_train = _manifest.get("discovery", {}).get("ai_train") is True
 
 
 @asynccontextmanager
-async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
     pool.open(wait=False)
     try:
         if ON_MIRROR:
