@@ -28,6 +28,7 @@ export const CONF_TESTS = [
   'CONF:keys', 'CONF:no-ddl', 'CONF:signin', 'CONF:signin-state', 'CONF:mail', 'CONF:mail-once', 'CONF:jobs-race', 'CONF:jobs-idle', 'CONF:jobs-prompt', 'CONF:jobs-prune', 'CONF:logs-json', 'CONF:error-log',
   'CONF:debug-route-hidden', 'CONF:host-cookies', 'CONF:events', 'CONF:no-pii', 'CONF:smoke', 'CONF:invariants', 'CONF:csrf-json', 'CONF:csrf-origin', 'CONF:body-validation', 'CONF:headers', 'CONF:app', 'CONF:seed',
   'CONF:welcome-copy', 'CONF:welcome', 'CONF:welcome-run', 'CONF:signin-return', 'CONF:storage',
+  'CONF:rust-identity',
   'CONF:recheck-interval', 'CONF:recheck-404', 'CONF:recheck-401', 'CONF:recheck-redirect', 'CONF:recheck-delete-fails', 'CONF:recheck-unreachable',
   'CONF:mcp', 'CONF:mcp-oauth', 'CONF:mcp-prune', 'CONF:mcp-tools', 'CONF:agents', 'CONF:mcp-safety', 'CONF:point', 'CONF:badge',
 ] as const;
@@ -59,9 +60,9 @@ export async function conform(stack: Stack, opts: { dev: boolean; log: (m: strin
       for (const t of CONF_TESTS) if (!out.has(t)) out.set(t, skip('the image didn\u2019t build'));
       return out;
     }
-    const mib = Math.round(built.bytes / 1048576);
-    set('CONF:build', pass(`built in ${Math.round(built.seconds)} s from ${stack.files.length} shipped files, ${mib} MB`, {
-      'BLD-5': verdict(mib < 400, `${mib} MB (under 400 MB is the target)`),
+    const sizes = built.images.map(({ role, bytes }) => `${role}: ${Math.round(bytes / 1048576)} MiB`).join(', ');
+    set('CONF:build', pass(`built in ${Math.round(built.seconds)} s from ${stack.files.length} shipped files (${sizes})${stack.rust ? '; shared Rust image also built from the RUST-5 cache without network' : ''}`, {
+      'BLD-5': verdict(built.images.every(({ bytes }) => bytes < 400 * 1048576), `${sizes} (under 400 MiB per image is the target)`),
     }));
 
     opts.log('starting the fake platform…');
@@ -118,10 +119,11 @@ export async function conform(stack: Stack, opts: { dev: boolean; log: (m: strin
       await run('docker', ['rm', '-f', c.name]);
     }
 
-    // The app proper: web and one worker, as the platform runs them.
+    // The app proper: private API first, then public web and background jobs.
+    const api = stack.rust ? await env.api() : undefined;
     const web = await env.web('web');
     const worker = await env.worker('worker');
-    allLogs.push(web, worker);
+    allLogs.push(web, worker, ...(api ? [api.container] : []));
     const readyMs = await env.ready(web, 60_000);
     if (readyMs === undefined) {
       const logs = (await env.logs(web)).slice(-10).join('\n');
@@ -132,6 +134,29 @@ export async function conform(stack: Stack, opts: { dev: boolean; log: (m: strin
     await sleep(2000);
     const restWeb = await env.memoryMiB(web);
     const restWorker = await env.memoryMiB(worker);
+    const restApi = api ? await env.memoryMiB(api.container) : 0;
+
+    // AUTH-9: the public caller cannot carry an assertion through web; raw private requests still need an assertion.
+    if (api) {
+      const owner: Jar = new Map();
+      const other: Jar = new Map();
+      const a = await signIn(env, web, owner, `rust-owner-${tag()}@example.test`);
+      const b = await signIn(env, web, other, `rust-other-${tag()}@example.test`);
+      const me = await req(env, web, owner, 'GET', '/api/me');
+      const id = (me.json as { user?: { id?: string } })?.user?.id ?? '';
+      const asserted = { 'x-starter-user-id': id, 'x-starter-via': Buffer.from('forged').toString('base64url') };
+      const made = await req(env, web, owner, 'POST', '/api/notes', { title: `Identity ${tag()}` }, asserted);
+      const note = made.json as { id?: string; via?: string | null } | null;
+      const unauth = await req(env, web, new Map(), 'GET', '/api/notes', undefined, asserted);
+      const foreign = await req(env, web, other, 'GET', '/api/notes', undefined, asserted);
+      const removed = await req(env, web, other, 'DELETE', `/api/notes/${note?.id}`, {}, asserted);
+      const direct = await env.inNetwork(['node', '-e', `fetch('${api.url}/api/notes').then(r => process.exit(r.status === 401 ? 0 : 1))`]);
+      const binding = await run('docker', ['port', api.container.name]);
+      const ok = !a.problem && !b.problem && !!id && made.status === 201 && note?.via === null && unauth.status === 401
+        && foreign.status === 200 && Array.isArray(foreign.json) && foreign.json.length === 0 && removed.status === 404
+        && direct.code === 0 && binding.code === 0 && !binding.stdout.trim();
+      set('CONF:rust-identity', (ok ? pass : fail)(`no public API port; direct without assertion ${direct.code === 0 ? 401 : 'not 401'}; signed-out assertion ${unauth.status}; caller-supplied provenance ${String(note?.via)}; other person's list ${foreign.status}, delete ${removed.status}`));
+    } else set('CONF:rust-identity', pass('single-server stack: there is no private identity hop'));
 
     // PROC-3: ready soon, and health never waits on the database.
     {
@@ -142,9 +167,12 @@ export async function conform(stack: Stack, opts: { dev: boolean; log: (m: strin
         checks.push(r);
         await sleep(500);
       }
+      const apiHealth = api ? await env.inNetwork(['node', '-e',
+        `fetch('${api.url}/api/health', { signal: AbortSignal.timeout(2000) }).then(r => process.exit(r.status === 200 ? 0 : 1), () => process.exit(2))`,
+      ]) : undefined;
       await env.unpauseDb();
-      const ok = readyMs <= 30_000 && checks.every((s) => s === 200);
-      set('CONF:health', (ok ? pass : fail)(`ready in ${(readyMs / 1000).toFixed(1)} s; with the database frozen, health answered ${checks.join(', ')}`));
+      const ok = readyMs <= 30_000 && checks.every((s) => s === 200) && (!apiHealth || apiHealth.code === 0);
+      set('CONF:health', (ok ? pass : fail)(`ready in ${(readyMs / 1000).toFixed(1)} s; with the database frozen, web health answered ${checks.join(', ')}${apiHealth ? `; private API ${apiHealth.code === 0 ? 200 : 'did not answer 200'}` : ''}`));
     }
 
     // PROC-1: reached from another container, by its network name.
@@ -572,9 +600,10 @@ export async function conform(stack: Stack, opts: { dev: boolean; log: (m: strin
       set('CONF:jobs-idle', (ok ? pass : fail)(`idle gaps between claims: ${gaps.map((g) => g.toFixed(1)).join(', ') || 'none seen'} s (should grow to about 4); worker connections in ${held.filter((n) => n === 0).length} of 12 idle samples: none; a new job emailed ${got ? `${((got - t0) / 1000).toFixed(1)} s` : 'never'} after it was created, then ${fast} quick polls`));
     }
 
-    // JOB-5: a request's own job runs at once, from the web process, and the worker is its backstop.
+    // JOB-5: the serving process runs a request's job at once; the worker is its backstop.
     {
-      // With the worker stopped, only the web process can send the note's email: within 5 s of the answer.
+      const promptRole = api ? 'private API' : 'web process';
+      // With the worker stopped, only the prompt runner can send the note's email, within 5 s of the answer.
       await env.stop(worker, 60);
       const r = await req(env, web, jar, 'POST', '/api/notes', { title: `Prompt ${tag()}` });
       const id = (r.json as { id?: string } | null)?.id ?? '';
@@ -584,8 +613,9 @@ export async function conform(stack: Stack, opts: { dev: boolean; log: (m: strin
       // owns the job under its lease and its send is open at the service; then it's killed mid-send. Only then does the
       // worker start: once the lease lapses, it sends that email, once.
       const hold = await env.heldEmail();
-      const stuck = await env.web('web-stuck', { ...env.appEnv(), AGC_EMAIL_URL: hold.url }, { alias: false });
-      allLogs.push(stuck);
+      const stuckApi = api ? await env.api('api-stuck', env.appEnv({ AGC_EMAIL_URL: hold.url })) : undefined;
+      const stuck = await env.web('web-stuck', env.appEnv(stuckApi ? { AGC_SERVICE_API_URL: stuckApi.url } : { AGC_EMAIL_URL: hold.url }), { alias: false });
+      allLogs.push(stuck, ...(stuckApi ? [stuckApi.container] : []));
       const up = await env.ready(stuck, 60_000);
       const sj: Jar = new Map();
       const s = up === undefined ? { problem: 'the second web process never became ready' } : await signIn(env, stuck, sj, who);
@@ -595,16 +625,17 @@ export async function conform(stack: Stack, opts: { dev: boolean; log: (m: strin
         const [row] = await env.sql<{ held: boolean; attempts: number }>(`SELECT locked_until > now() AS held, attempts FROM jobs WHERE payload->>'note_id' = $1`, [id2]);
         return row?.held && row.attempts === 1 && (await hold.held()) >= 1 ? true : undefined;
       }, 200) : undefined;
-      await env.kill(stuck);
+      await env.kill(stuckApi?.container ?? stuck);
+      if (stuckApi) await env.stop(stuck, 30);
       await env.start(worker);
-      opts.log('waiting for the killed web process\u2019s lease to lapse (up to 90 s)\u2026');
+      opts.log(`waiting for the killed ${promptRole}’s lease to lapse (up to 90 s)…`);
       const back = owned ? await until(90_000, async () => ((await env.mail()).some((m) => m.key === `note-${id2}/created`) ? true : undefined), 1000) : undefined;
       const sent = (await env.mail()).filter((m) => m.key === `note-${id2}/created`);
       const ok = r.status === 201 && took !== undefined && !s.problem && r2?.status === 201 && !!owned && !!back && sent.length === 1 && sent[0]!.attempts === 1;
       const second = s.problem ?? (r2?.status !== 201 ? `the second web process answered ${r2?.status}`
-        : !owned ? 'the second web process never held the job\u2019s lease with its send open'
-          : `the web process killed mid-send left its job to the worker, which sent it ${sent.length} time(s)${back ? '' : ' (not within 90 s)'}`);
-      set('CONF:jobs-prompt', (ok ? pass : fail)(`with the worker stopped, the web process emailed ${took === undefined ? 'nothing within 5 s' : `in ${(took / 1000).toFixed(1)} s`}; ${second}`));
+        : !owned ? 'the second release never held the job\u2019s lease with its send open'
+          : `the ${promptRole} killed mid-send left its job to the worker, which sent it ${sent.length} time(s)${back ? '' : ' (not within 90 s)'}`);
+      set('CONF:jobs-prompt', (ok ? pass : fail)(`with the worker stopped, the ${promptRole} emailed ${took === undefined ? 'nothing within 5 s' : `in ${(took / 1000).toFixed(1)} s`}; ${second}`));
     }
 
     // JOB-6: a worker deletes jobs done over 30 days ago when it starts, keeps newer and unfinished ones, and in a rehearsal
@@ -660,30 +691,33 @@ export async function conform(stack: Stack, opts: { dev: boolean; log: (m: strin
     // DATA-1: a hostname that isn't on the certificate must not reach the data.
     {
       const ip = (await run('docker', ['inspect', '-f', `{{(index .NetworkSettings.Networks "${env.net}").IPAddress}}`, `db-${env.id}`])).stdout.trim();
-      const c = await env.web('tlsweb', env.appEnv({ DATABASE_URL: env.databaseUrl.replace('@db:', `@${ip}:`) }), { alias: false });
+      const badUrl = env.databaseUrl.replace('@db:', `@${ip}:`);
+      const tlsApi = api ? await env.api('tlsapi', env.appEnv({ DATABASE_URL: badUrl })) : undefined;
+      const c = await env.web('tlsweb', env.appEnv(tlsApi ? { AGC_SERVICE_API_URL: tlsApi.url } : { DATABASE_URL: badUrl }), { alias: false });
       const ready = await env.ready(c, 60_000);
       const tj: Jar = new Map();
       if (ready !== undefined) await signIn(env, c, tj, `tls-${tag()}@example.test`).catch(() => null);
       const r = ready !== undefined ? await req(env, c, tj, 'POST', '/api/notes', { title: `TLS ${tag()}` }) : null;
       set('CONF:db-tls', ready === undefined ? fail('the app didn\u2019t start with a different database host') : (r!.status !== 201 ? pass : fail)(
         r!.status !== 201 ? `with DATABASE_URL pointing at ${ip}, which isn\u2019t on the certificate, writes failed (${r!.status}): verify-full is honored` : `with DATABASE_URL pointing at ${ip}, a write succeeded: the app doesn\u2019t verify the database\u2019s certificate`));
-      await run('docker', ['rm', '-f', c.name]);
+      await run('docker', ['rm', '-f', c.name, ...(tlsApi ? [tlsApi.container.name] : [])]);
     }
 
     // PROC-7: memory at rest and under the checks.
     {
       const busyWeb = await env.memoryMiB(web);
-      const states = await Promise.all([env.inspect(web), env.inspect(worker)]);
+      const busyApi = api ? await env.memoryMiB(api.container) : 0;
+      const states = await Promise.all([web, worker, ...(api ? [api.container] : [])].map((c) => env.inspect(c)));
       const oom = states.some((s) => s.oom);
-      const ok = restWeb < 256 && restWorker < 256 && busyWeb < 512 && !oom;
-      set('CONF:memory', (ok ? pass : fail)(`at rest: web ${Math.round(restWeb)} MiB, worker ${Math.round(restWorker)} MiB; after the checks: web ${Math.round(busyWeb)} MiB${oom ? '; killed for memory' : ''}`));
+      const ok = restWeb < 256 && restWorker < 256 && restApi < 256 && busyWeb < 512 && busyApi < 512 && !oom;
+      set('CONF:memory', (ok ? pass : fail)(`at rest: web ${Math.round(restWeb)} MiB, worker ${Math.round(restWorker)} MiB${api ? `, API ${Math.round(restApi)} MiB` : ''}; after the checks: web ${Math.round(busyWeb)} MiB${api ? `, API ${Math.round(busyApi)} MiB` : ''}${oom ? '; killed for memory' : ''}`));
     }
 
     // PROC-8: nothing tried to write outside /tmp.
     {
       const logs = (await Promise.all(allLogs.map((c) => env.logs(c)))).flat();
       const writes = logs.filter((l) => /EROFS|read-only file system|Read-only file system/i.test(l));
-      const states = await Promise.all([env.inspect(web), env.inspect(worker)]);
+      const states = await Promise.all([web, worker, ...(api ? [api.container] : [])].map((c) => env.inspect(c)));
       set('CONF:readonly', (!writes.length && states.every((s) => s.running) ? pass : fail)(writes.length ? `tried to write to a read-only filesystem: ${writes[0]!.slice(0, 200)}` : 'ran the whole suite with only /tmp writable'));
     }
 

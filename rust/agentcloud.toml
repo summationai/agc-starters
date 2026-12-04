@@ -1,0 +1,41 @@
+# agent.cloud runs this app. `agc init` sets the name; see AGENTS.md for how to work on it.
+[app]
+name = "starter"
+
+[service.web]
+port   = 8080
+dev    = "npm run dev"          # agc up: the API and the UI on one port, reloading on save
+health = "/api/health"
+# no `command`: agent.cloud's Node image runs `npm start`
+
+# AUTH-9: no paths. Only processes in this release may assert a user's identity here.
+[service.api]
+build  = "api"
+port   = 8081
+health = "/api/health"
+dev    = "node server/rust-dev.ts api"
+
+[service.jobs]
+build   = "api"
+command = "/usr/local/bin/jobs"
+dev     = "node server/rust-dev.ts jobs"
+
+[data.db]
+env        = "DATABASE_URL"
+migrations = "migrations/"
+seed       = "seed.sql"          # a demo person and three notes for a mirror that starts empty; never run in production
+
+[[check.smoke]]
+name  = "one note per title, even when racing"
+steps = [
+  "SIGN IN racer-{run}@example.test",
+  "POST /api/notes {title: 'Hello {run}'} -> 201|409 x10",
+  "GET /api/notes -> 200",
+]
+
+[[check.invariant]]
+name = "a title once per person"
+sql  = "SELECT user_id, title FROM notes GROUP BY user_id, title HAVING count(*) > 1"
+
+[mcp]
+server = "app"      # this app serves MCP at /mcp, its own OAuth on its own sign-in (SPEC.md AMCP-1); people's agents use its /api routes as tools
