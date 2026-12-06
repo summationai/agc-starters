@@ -34,6 +34,13 @@ test('DOC-17, RFR-10: both shipped guides name server-errors and say to validate
   }
 });
 
+test('DOC-10, RFR-10: both shipped guides explain how to handle and check background failures', () => {
+  for (const stack of ['typescript', 'python']) {
+    const guide = readFileSync(join(import.meta.dirname, '../..', stack, 'AGENTS.md'), 'utf8');
+    assert.match(guide, /Catch and log errors inside background callbacks, and exercise those paths in smoke checks/, stack);
+  }
+});
+
 test('the fixture passes every lint rule', async () => {
   const s = await readStack(GOOD);
   for (const [name, check] of Object.entries(lint)) {
@@ -131,6 +138,7 @@ test('each broken copy fails the rule it breaks', async () => {
   assert.equal(outcome('LINT:agents-md', await broken((d) => writeFileSync(join(d, 'AGENTS.md'), readFileSync(join(GOOD, 'AGENTS.md'), 'utf8').replace(/ When a release goes live, `agc ship`[^\n]*/, '')))), 'fail', 'DOC-8: no word on the copy named at live');
   assert.equal(outcome('LINT:agents-md', await broken((d) => writeFileSync(join(d, 'AGENTS.md'), readFileSync(join(GOOD, 'AGENTS.md'), 'utf8').replace(/- \*\*A lake connection\*\*[^\n]*\n/, '')))), 'fail', 'DOC-9: no word on /api/status');
   assert.equal(outcome('LINT:agents-md', await broken((d) => writeFileSync(join(d, 'AGENTS.md'), readFileSync(join(GOOD, 'AGENTS.md'), 'utf8').replace(/- \*\*Crashes:\*\*[^\n]*\n/, '')))), 'fail', 'DOC-10: no word on restarts');
+  assert.equal(outcome('LINT:agents-md', await broken((d) => writeFileSync(join(d, 'AGENTS.md'), readFileSync(join(GOOD, 'AGENTS.md'), 'utf8').replace(' ("The app restarts unexpectedly")', '')))), 'fail', 'DOC-10: the finding title is required');
   assert.equal(outcome('LINT:agents-md', await broken((d) => writeFileSync(join(d, 'AGENTS.md'), readFileSync(join(GOOD, 'AGENTS.md'), 'utf8').replace(/- \*\*Bad input:\*\*[^\n]*\n/, '')))), 'fail', 'DOC-17: no word on server errors');
   assert.equal(outcome('LINT:agents-md', await broken((d) => writeFileSync(join(d, 'AGENTS.md'), readFileSync(join(GOOD, 'AGENTS.md'), 'utf8').replace(', most on <METHOD> <path>', '')))), 'fail', 'DOC-17: the finding\u2019s title left out');
   assert.equal(outcome('LINT:agents-md', await broken((d) => writeFileSync(join(d, 'AGENTS.md'), readFileSync(join(GOOD, 'AGENTS.md'), 'utf8').replace(/- \*\*Server errors:\*\*[^\n]*\n/, '')))), 'fail', 'DOC-18: no word on logging server errors');

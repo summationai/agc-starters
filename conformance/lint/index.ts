@@ -259,7 +259,7 @@ export const lint: Record<string, (s: Stack) => TestResult> = {
       return fail('AGENTS.md\u2019s idle-copy line doesn\u2019t explain how to safely retire copies at handoff even if nothing shipped (DOC-8)');
     }
     if (!text.includes('`no-status-route`')) return fail('AGENTS.md doesn\u2019t tell a lake app to serve /api/status (DOC-9)');
-    if (!text.includes('reports that as `restarts`')) return fail('AGENTS.md doesn\u2019t say how to avoid the review\u2019s `restarts` finding (DOC-10)');
+    if (!/`restarts`\s*\("The app restarts unexpectedly"\)/.test(text)) return fail('AGENTS.md must name the review’s `restarts` finding with its title (DOC-10)');
     // DOC-11: the rule's name, and each of its three causes: a query per row, a missing index, an outside call in the request.
     const slow = text.split('\n').find((l) => l.includes('(`slow-route`, "<METHOD> <path> is slow")')) ?? '';
     const missing = [['one per row', /one per row/], ['an index', /\bindex\b/], ['a job for outside calls', /outside call[^.]*\bjob\b/]].filter(([, re]) => !(re as RegExp).test(slow)).map(([what]) => what);
