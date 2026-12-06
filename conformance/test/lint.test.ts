@@ -34,6 +34,13 @@ test('DOC-17, RFR-10: both shipped guides name server-errors and say to validate
   }
 });
 
+test('DOC-10, RFR-10: both shipped guides explain how to handle and check background failures', () => {
+  for (const stack of ['typescript', 'python']) {
+    const guide = readFileSync(join(import.meta.dirname, '../..', stack, 'AGENTS.md'), 'utf8');
+    assert.match(guide, /Catch and log errors inside background callbacks, and exercise those paths in smoke checks/, stack);
+  }
+});
+
 test('the fixture passes every lint rule', async () => {
   const s = await readStack(GOOD);
   for (const [name, check] of Object.entries(lint)) {
