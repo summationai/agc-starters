@@ -6,7 +6,7 @@ export type Run = 'mirror' | 'private' | 'live' | 'rehearsal' | 'preview' | 'unk
 export type PartState = 'running' | 'configured' | 'not set up' | 'not verified';
 export interface Welcome {
   app: string;
-  stack: 'typescript' | 'python';
+  stack: 'typescript' | 'python' | 'rust';
   run: Run;
   started: 'live' | null; // "live": made through agent.cloud's Start page, its builder already at work (APP-15)
   parts: { web: PartState; api: PartState; database: PartState; worker: PartState; signin: PartState; email: PartState };

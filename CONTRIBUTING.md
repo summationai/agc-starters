@@ -6,20 +6,20 @@ Make the change, then run its own checks and the conformance suite:
 
 ```sh
 cd conformance && npm ci
-node run.ts ../typescript     # or ../python: lint, build, fake platform, dev-mode reloads
+node run.ts ../typescript     # or ../python or ../rust: lint, build, fake platform, dev-mode reloads
 ```
 
-CI runs the same thing for every stack on every PR, and a starter that doesn't pass fails it. The suite's own tests (`cd conformance && npm test`) also run `npm audit` on every stack's `package-lock.json` (`typescript/`, and `python/`'s for the shared UI's build tools) and fail on any high or critical finding, so CI does too; fix one with `npm audit fix --package-lock-only` in that stack's folder, which keeps the versions within `package.json`'s ranges. Keep `web/` identical across stacks: CI diffs it. A change to the UI goes into every stack in the same PR.
+CI runs the same thing for every stack on every PR, and a starter that doesn't pass fails it. The suite's own tests (`cd conformance && npm test`) also run `npm audit` on every stack's `package-lock.json` (including `python/`'s for the shared UI's build tools) and fail on any high or critical finding, so CI does too; fix one with `npm audit fix --package-lock-only` in that stack's folder, which keeps the versions within `package.json`'s ranges. Keep `web/` identical across stacks: CI diffs it. A change to the UI goes into every stack in the same PR.
 
 ## Changing the spec
 
 [SPEC.md](SPEC.md) is the contract, and the rules come before the code. Change it in its own PR, or in the PR whose behaviour needs it, and get it reviewed. Every rule names the test that proves it (`LINT:*`, `CONF:*`) or is marked `review`. The suite reads the rules from SPEC.md, and its own tests fail if a rule names a test that doesn't exist, or if a test exists that no rule names, or if two rule lines define the same ID (naming the ID and each line, so parallel PRs that each took the next free ID get renumbered before they merge). A new rule therefore lands with its test, and with every stack passing it.
 
-## Adding a stack (Rust, Java, Go…)
+## Adding a stack (Java, Go…)
 
 A stack is a directory, `<language>/`, holding the same notes app ([SPEC.md §11](SPEC.md)) and passing every rule. In order:
 
-1. **The platform builds it without a Dockerfile.** BLD-1 says starters bring none, so agent.cloud needs a default image for the language first. That's a spec and a PR in agent-cloud: how the language is recognised (`packages/cli/src/stack.ts`), and the generated Dockerfile (`packages/runner/src/build.ts`), as `docs/specs/python-apps.md` did for Python. Its points to settle:
+1. **Use a platform default image for web.** If the language runs the web itself, add its default image in agent-cloud, as `docs/specs/python-apps.md` did for Python (`packages/cli/src/stack.ts` and `packages/runner/src/build.ts`). If web can use an existing default and a private service runs the new language, start from `rust/`: keep the default Hono web, declare the service in the manifest and supply its own Dockerfile. Points to settle:
    - a small multi-arch base;
    - a frozen lockfile install;
    - the shared UI built in a Node stage into `web/dist`;
@@ -27,7 +27,7 @@ A stack is a directory, `<language>/`, holding the same notes app ([SPEC.md §11
    - unbuffered logs;
    - `HOME=/tmp`;
    - the manifest's `command` under agent.cloud's signal wrapper.
-2. **Vendor it here:** `conformance/vendor/sync.sh <agent-cloud checkout>`, then teach `conformance/lib/stack.ts` (`languageOf`) and `conformance/images/index.ts` (`dockerfileFor`) the new language.
+2. **If you added a default image, vendor it here:** `conformance/vendor/sync.sh <agent-cloud checkout>`, then teach `conformance/lib/stack.ts` (`languageOf`) and `conformance/images/index.ts` (`dockerfileFor`) the new language.
 3. **Write the starter** in `<language>/`:
    - copy `web/` from `typescript/` unchanged, and the migration;
    - implement the routes, sign-in, the worker and logging the way the rules say;

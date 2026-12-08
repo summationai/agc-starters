@@ -6,6 +6,7 @@ import { connect, type Socket } from 'node:net';
 import { dirname, join } from 'node:path';
 import { type Container, Env } from '../lib/env.ts';
 import { fail, pass, skip, type TestResult } from '../lib/report.ts';
+import { rustBuilderImage } from '../images/index.ts';
 import { UV_IMAGE } from '../vendor/agc/runner-build.ts';
 import { must, run, sleep, until } from '../lib/sh.ts';
 import type { Reload } from '../lib/stack.ts';
@@ -39,11 +40,19 @@ export async function dev(env: Env, log: (m: string) => void): Promise<Map<strin
     image = `agc-conf-dev-python-${env.id}`;
     await must('docker', ['build', '-t', image, '-'], { input: PYTHON_DEV, timeoutMs: 900_000 });
   }
+  if (s.rust) {
+    image = `agc-conf-dev-rust-${env.id}`;
+    const rustFrom = `FROM ${rustBuilderImage(s.dir)}`;
+    const node = PYTHON_DEV.split('\n').filter((line) => line.includes('node:24-slim') || line.startsWith('RUN ln '));
+    await must('docker', ['build', '-t', image, '-'], { input: [rustFrom, ...node, ''].join('\n'), timeoutMs: 900_000 });
+  }
   const user = process.getuid ? ['--user', `${process.getuid()}:${process.getgid!()}`] : [];
-  const base = ['--network', env.net, '-v', `${src}:/app`, '-w', '/app', ...user, '-e', 'HOME=/tmp/home', '-v', `${env.certs}:/certs:ro`];
+  const base = ['--network', env.net, '-v', `${src}:/app`, '-w', '/app', ...user, '-e', 'HOME=/tmp/home', ...(s.rust ? ['-e', 'CARGO_HOME=/app/.cargo-home', '-e', 'SQLX_OFFLINE=true'] : []), '-v', `${env.certs}:/certs:ro`];
   const database = new URL(env.databaseUrl);
   database.searchParams.set('application_name', 'mirror-conformance');
-  const mirrorEnv = env.appEnv({ AGENTCLOUD_MIRROR: 'conformance', DATABASE_URL: database.href });
+  const mirrorEnv = env.appEnv({ AGENTCLOUD_MIRROR: 'conformance', DATABASE_URL: database.href,
+    ...(s.rust ? { AGC_SERVICE_API_URL: `http://127.0.0.1:${env.apiPort}` } : {}),
+  });
   const envArgs = Object.entries(mirrorEnv).flatMap(([k, v]) => ['-e', `${k}=${v}`]);
 
   if (d.setup) {
@@ -62,10 +71,26 @@ export async function dev(env: Env, log: (m: string) => void): Promise<Map<strin
   const webName = name('devweb');
   env.containers.push(webName);
   await must('docker', ['run', '-d', '--name', webName, ...base, ...envArgs, '-p', `127.0.0.1::${port}`, image, 'sh', '-c', `mkdir -p "$HOME" && ${s.app.web.dev}`]);
+  if (s.rust) {
+    const apiDev = (s.raw.service as { api: { dev: string } }).api.dev;
+    // PSVC-17: native dev processes share one network namespace; the private API binds loopback there.
+    await must('docker', ['exec', '-d', ...envArgs,
+      // Keep the API out of DATA-8's count of the web process's ten pre-warmed sessions.
+      '-e', `DATABASE_URL=${env.databaseUrl}`, '-e', `PORT=${env.apiPort}`, webName,
+      'sh', '-c', `exec ${apiDev} >/tmp/private-api.log 2>&1`]);
+  }
   const published = Number(/:(\d+)\s*$/m.exec(await must('docker', ['port', webName, `${port}/tcp`]))?.[1] ?? 0);
   const web: Container = { name: webName, port: published };
   log('dev: waiting for the dev server (up to 3 minutes)…');
   const readyMs = await env.ready(web, 180_000);
+  const privateBody = async () => must('docker', ['exec', webName, 'node', '-e',
+    `fetch('http://127.0.0.1:${env.apiPort}${d.reload.api?.url ?? '/api/health'}').then(async r => { if (!r.ok) process.exit(1); console.log(await r.text()); }, () => process.exit(1))`,
+  ], { timeoutMs: 3000 });
+  if (s.rust && !await until(60_000, async () => (await privateBody()).includes('ok') || undefined, 250)) {
+    const log = await run('docker', ['exec', webName, 'tail', '-n', '6', '/tmp/private-api.log']);
+    out.set('CONF:dev-routes', fail(`private dev API never answered: ${log.stdout.trim()}`));
+    return out;
+  }
   if (readyMs === undefined) {
     const last = (await env.logs(web)).slice(-8).join('\n');
     for (const t of ['CONF:dev-routes', 'CONF:reload-api', 'CONF:reload-ui', 'CONF:cookies']) out.set(t, fail(`dev never answered GET /api/health:\n${last}`));
@@ -98,16 +123,19 @@ export async function dev(env: Env, log: (m: string) => void): Promise<Map<strin
 
     // DEV-3, then DEV-2: a server save may restart the whole dev process, so the UI's turn comes first.
     out.set('CONF:reload-ui', await reloadHttp(env, web, d.reload.ui));
-    out.set('CONF:reload-api', await reloadHttp(env, web, d.reload.api));
+    const webReload = await reloadHttp(env, web, s.rust ? d.reload.web : d.reload.api);
+    out.set('CONF:reload-api', s.rust && d.reload.api && webReload.outcome === 'pass'
+      ? await timedReload(web, d.reload.api, privateBody, () => {}) : webReload);
     const restarted = (await sessions()).filter(({ pid }) => !initial.has(pid)).length;
     out.set('CONF:mirror-pool', (initial.size === 10 && restarted === 10 ? pass : fail)(`idle web connections before use: ${initial.size} at first readiness, ${restarted} new after API reload (expected 10 each)`));
   }
 
   // DEV-4: the worker restarts on save.
-  if (s.app.worker?.dev && d.reload.worker) {
+  const workerDev = s.rust ? (s.raw.service as { jobs: { dev: string } }).jobs.dev : s.app.worker?.dev;
+  if (workerDev && d.reload.worker) {
     const wName = name('devworker');
     env.containers.push(wName);
-    await must('docker', ['run', '-d', '--name', wName, ...base, ...envArgs, image, 'sh', '-c', `mkdir -p "$HOME" && ${s.app.worker.dev}`]);
+    await must('docker', ['run', '-d', '--name', wName, ...base, ...envArgs, image, 'sh', '-c', `mkdir -p "$HOME" && exec ${workerDev}`]);
     const w: Container = { name: wName };
     const r = d.reload.worker;
     const started = await until(120_000, async () => ((await env.logs(w)).some((l) => l.includes(r.find)) ? true : undefined), 500);
