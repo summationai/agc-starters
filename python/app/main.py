@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StringConstraints
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.types import Scope
 
 from . import log, mcp
 from .auth import router as auth_router
@@ -215,9 +216,18 @@ async def bad_request(_: Request, e: RequestValidationError) -> Response:
     return JSONResponse({"error": {"code": "bad_request", "message": f"{field}: {first['msg']}" if field else first["msg"]}}, 400)
 
 
+class ViteAssets(StaticFiles):
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        response = await super().get_response(path, scope)
+        # WEB-4: This mount serves only Vite's content-hashed directory.
+        if response.status_code < 400:
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
+
+
 # The built UI is mounted after the app's own API and sign-in routes.
 if UI.is_dir():
-    app.mount("/assets", StaticFiles(directory=UI / "assets"), name="assets")
+    app.mount("/assets", ViteAssets(directory=UI / "assets"), name="assets")
 
 
 @app.get("/{path:path}", include_in_schema=False)

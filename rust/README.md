@@ -17,7 +17,7 @@ Hono and Vite reload on save. The Rust dev commands can rebuild on save when the
 
 ## Extend and test
 
-Register a public route in `server/app.ts` with `api()` so it is also an MCP tool. For a notes-like route, validate its input and resolve the session there, then forward to its implementation in Axum. Never forward caller credentials or asserted identity. The API trusts the web's assertion because its port stays inside the release; do not give it ingress `paths` or publish it separately.
+Hono only signs people in, serves pages and MCP, and forwards requests; every query of the app's own tables and all business logic live in Axum. Implement the route in Axum, including business validation and authorization, then register its public entry point with `api()` in `server/app.ts` so it is also an MCP tool. In Hono, check the JSON request shape for transport and MCP, resolve the signed-in identity, and forward with `forwardApi`. Never forward caller credentials or asserted identity. The API trusts the web's assertion because its port stays inside the release; do not give it ingress `paths` or publish it separately.
 
 Add jobs alongside their Rust handlers. Enqueue in the same transaction as the change, schedule that job after commit, and keep it retryable with a stable delivery key. Extend the manifest’s checks for behavior a release must keep.
 

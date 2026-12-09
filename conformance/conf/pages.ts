@@ -53,7 +53,7 @@ export function robotsAllows(robots: string, target: string): boolean {
 export async function checkPages(base: string, mode: 'signin' | 'none' | 'edge' | 'preview', origin = base, training = 'no', preview?: string) {
   const get = async (path: string, accept = 'text/html') => {
     const r = await fetch(`${base}${path}`, { headers: { accept, ...(mode === 'preview' ? { 'x-agc-preview': 'private' } : {}) } });
-    return { status: r.status, type: r.headers.get('content-type') ?? '', vary: r.headers.get('vary'), link: r.headers.get('link'), body: await r.text() };
+    return { status: r.status, type: r.headers.get('content-type') ?? '', vary: r.headers.get('vary'), link: r.headers.get('link'), cache: r.headers.get('cache-control'), body: await r.text() };
   };
   const titles = new Set<string>();
   const descriptions = new Set<string>();
@@ -144,10 +144,19 @@ export async function checkPages(base: string, mode: 'signin' | 'none' | 'edge' 
   }
   const root = await get('/');
   const script = root.body.match(/<script[^>]+src="([^"]+)"/)?.[1];
-  assert.ok(script, 'the browser still gets its entry point');
+  assert.ok(script && script.startsWith('/assets/'), 'the browser still gets its Vite entry point');
   const asset = await get(script);
   assert.equal(asset.status, 200, script);
   assert.match(asset.type, /javascript/);
+  // WEB-4: Only content-addressed files are immutable; HTML and mutable public files must stay fresh.
+  assert.equal(asset.cache, 'public, max-age=31536000, immutable', script);
+  assert.equal(root.cache, 'no-store', '/');
+  const index = await get('/index.html');
+  assert.equal(index.status, 404);
+  assert.equal(index.cache, 'no-store', '/index.html');
+  const missingAsset = await get('/assets/conformance-missing.js');
+  assert.equal(missingAsset.status, 404);
+  assert.doesNotMatch(missingAsset.cache ?? '', /immutable/);
   const api404 = await get('/api/not-a-route', 'text/markdown');
   assert.equal(api404.status, 404);
   assert.match(api404.type, /json/);
@@ -175,6 +184,7 @@ export async function checkPages(base: string, mode: 'signin' | 'none' | 'edge' 
     const imageResponse = await get(image);
     assert.equal(imageResponse.status, 200, image);
     assert.match(imageResponse.type, /^image\/svg\+xml/, image);
+    assert.equal(imageResponse.cache, 'no-cache', image);
     const allow = [
       ...list.flatMap((path) => [path, `${path}?format=markdown`]),
       '/robots.txt', '/sitemap.xml', '/llms.txt', script, image, ...(agents.status === 200 ? ['/agents.md'] : []),
@@ -226,7 +236,7 @@ export async function publicPages(env: Env, web: Container): Promise<TestResult>
     const res = await fetch(`${override}/robots.txt`);
     assert.equal(res.status, 200);
     assert.equal(await res.text(), custom);
-    return pass('plain HTTP checked page-specific HTML and Markdown, presence and absence of preview tags, discovery and overrides, signed-in-only exclusions, and UI and API 404s');
+    return pass('plain HTTP checked page-specific HTML and Markdown, presence and absence of preview tags, discovery and overrides, signed-in-only exclusions, asset caching, and UI and API 404s');
   } catch (e) {
     return fail(String(e));
   }
