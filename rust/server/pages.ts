@@ -84,7 +84,11 @@ export function servePages<E extends Env>(app: Hono<E>, root: string, provider: 
     }
     if (file !== assets && file !== 'index.html') {
       const asset = await staticFile(c, async () => {});
-      if (asset) return asset;
+      if (asset) {
+        // WEB-4: Only Vite's content-hashed directory gets a long cache lifetime.
+        if (asset.ok) asset.headers.set('Cache-Control', path.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache');
+        return asset;
+      }
     }
     return document(c, built.notFound, 'text/html', 404);
   });

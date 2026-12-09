@@ -148,5 +148,5 @@ def serve_page(request: Request, root: Path, path: str, provider: str | None, *,
             return _document(_with_head(html, tags), "text/html", alternate=encoded)
     file = (root / path).resolve()
     if file.is_file() and root.resolve() in file.parents and file.name not in {_ASSETS, "index.html", *_FILES, "agents.md"}:
-        return FileResponse(file)
+        return FileResponse(file, headers={"Cache-Control": "no-cache"})
     return not_found()
