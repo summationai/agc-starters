@@ -136,7 +136,7 @@ export async function conform(stack: Stack, opts: { dev: boolean; log: (m: strin
     const restWorker = await env.memoryMiB(worker);
     const restApi = api ? await env.memoryMiB(api.container) : 0;
 
-    // AUTH-9: the public caller cannot carry an assertion through web; raw private requests still need an assertion.
+    // AUTH-9: direct requests to the notes path (as with a PSVC-15 claim) and proxied requests use the same session.
     if (api) {
       const owner: Jar = new Map();
       const other: Jar = new Map();
@@ -150,13 +150,30 @@ export async function conform(stack: Stack, opts: { dev: boolean; log: (m: strin
       const unauth = await req(env, web, new Map(), 'GET', '/api/notes', undefined, asserted);
       const foreign = await req(env, web, other, 'GET', '/api/notes', undefined, asserted);
       const removed = await req(env, web, other, 'DELETE', `/api/notes/${note?.id}`, {}, asserted);
-      const direct = await env.inNetwork(['node', '-e', `fetch('${api.url}/api/notes').then(r => process.exit(r.status === 401 ? 0 : 1))`]);
+      const direct = async (jar: Jar) => {
+        const cookie = [...jar].map(([k, v]) => `${k}=${v}`).join('; ');
+        return env.inNetwork(['node', '-e', `fetch(${JSON.stringify(`${api.url}/api/notes`)}, {
+          headers: ${JSON.stringify({ ...asserted, cookie })}
+        }).then(async r => console.log(JSON.stringify([r.status, r.ok ? (await r.json()).map(n => n.id) : []])))`]);
+      };
+      const forged = await direct(new Map());
+      const accepted = await direct(owner);
+      await env.sql("UPDATE sessions SET expires_at = expires_at - interval '6 minutes' WHERE user_id = $1", [id]);
+      await env.answerRechecks(id, 404);
+      const ended = await direct(owner);
+      const endedViaWeb = await req(env, web, owner, 'GET', '/api/notes');
+      const remaining = await env.sql('SELECT token_hash FROM sessions WHERE user_id = $1', [id]);
+      const rechecked = (await env.rechecks()).filter((r) => r.id === id);
       const binding = await run('docker', ['port', api.container.name]);
+      const check = (result: Awaited<ReturnType<typeof direct>>, status: number, ids: string[] = []) =>
+        result.code === 0 && result.out.trim() === JSON.stringify([status, ids]);
       const ok = !a.problem && !b.problem && !!id && made.status === 201 && note?.via === null && unauth.status === 401
         && foreign.status === 200 && Array.isArray(foreign.json) && foreign.json.length === 0 && removed.status === 404
-        && direct.code === 0 && binding.code === 0 && !binding.stdout.trim();
-      set('CONF:rust-identity', (ok ? pass : fail)(`no public API port; direct without assertion ${direct.code === 0 ? 401 : 'not 401'}; signed-out assertion ${unauth.status}; caller-supplied provenance ${String(note?.via)}; other person's list ${foreign.status}, delete ${removed.status}`));
-    } else set('CONF:rust-identity', pass('single-server stack: there is no private identity hop'));
+        && check(forged, 401) && !!note?.id && check(accepted, 200, [note.id]) && check(ended, 401)
+        && endedViaWeb.status === 401 && remaining.length === 0 && rechecked.length === 1
+        && binding.code === 0 && !binding.stdout.trim();
+      set('CONF:rust-identity', (ok ? pass : fail)(`proxied create ${made.status}; forged direct refused ${check(forged, 401)}; same note visible directly ${!!note?.id && check(accepted, 200, [note.id])}; ${rechecked.length} recheck(s), removed user refused directly ${check(ended, 401)} and through web ${endedViaWeb.status}, ${remaining.length} session rows left; other person's delete ${removed.status}`));
+    } else set('CONF:rust-identity', pass('single-server stack: no separate API to authenticate'));
 
     // PROC-3: ready soon, and health never waits on the database.
     {

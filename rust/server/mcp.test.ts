@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { readdirSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { userInfo } from 'node:os';
 import { after, test } from 'node:test';
 import { setTimeout as pause } from 'node:timers/promises';
@@ -23,8 +25,16 @@ if (pg) {
   dbUrl.password = fakePassword;
 }
 process.env.DATABASE_URL = dbUrl.href;
-process.env.AGC_AUTH_URL ||= 'http://127.0.0.1:9';
-process.env.AGC_AUTH_TOKEN ||= 'test-token-not-a-secret';
+const rechecks: { url?: string; start?: string; authenticated: boolean }[] = [];
+let recheckStatus = 404;
+const auth = createServer((req, res) => {
+  rechecks.push({ url: req.url, start: String(req.headers['x-agc-session-start']), authenticated: req.headers.authorization === 'Bearer test-token-not-a-secret' });
+  res.writeHead(recheckStatus, { 'content-type': 'application/json' }).end(JSON.stringify({ user: { role: 'member' } }));
+});
+await new Promise<void>((resolve) => auth.listen(0, '127.0.0.1', resolve));
+process.env.AGC_AUTH_URL = `http://127.0.0.1:${(auth.address() as AddressInfo).port}`;
+process.env.AGC_AUTH_TOKEN = 'test-token-not-a-secret';
+process.env.AGENTCLOUD_MIRROR = 'test';
 const { app } = await import('./app.ts');
 const { pool, tx } = await import('./db.ts');
 const { redirectOk, CALLBACKS } = await import('./mcp/oauth.ts');
@@ -33,7 +43,7 @@ const { catalog } = await import('./mcp/tools.ts');
 const { holdsSecret, marked, claimAndRecheck } = await import('./mcp/server.ts');
 const { grantOf } = await import('./mcp/oauth.ts');
 let stopApi: (() => Promise<void>) | undefined;
-after(async () => { await stopApi?.(); await pool.end(); if (pg) spawnSync('dropdb', ['--if-exists', db]); });
+after(async () => { await stopApi?.(); auth.close(); await pool.end(); if (pg) spawnSync('dropdb', ['--if-exists', db]); });
 if (pg) stopApi = await startTestApi();
 
 const skip = !pg && 'no local Postgres (createdb failed)';
@@ -44,8 +54,48 @@ async function signedIn(id: string, role: string | null = 'member') {
   await pool.query('INSERT INTO users (id, email, role) VALUES ($1, $2, $3) ON CONFLICT (id) DO UPDATE SET role = $3', [id, `${id.slice(-2)}@example.test`, role]);
   const raw = randomBytes(32).toString('base64url');
   await pool.query("INSERT INTO sessions (token_hash, user_id, expires_at, checked_at) VALUES ($1, $2, now() + interval '1 hour', now())", [createHash('sha256').update(raw).digest('hex'), id]);
-  return `__Host-session=${raw}`;
+  return `session=${raw}`;
 }
+test('AUTH-8, AUTH-9: Axum refuses assertions, accepts the same session as Hono, and rechecks it itself', { skip }, async (t) => {
+  const who = '00000000-0000-4000-8000-0000000000b9';
+  const cookie = await signedIn(who, 'owner');
+  const forged = { 'x-starter-user-id': who, 'x-starter-via': 'Zm9yZ2Vk', 'x-agc-user-email': 'other@example.test' };
+  const base = process.env.AGC_SERVICE_API_URL!;
+  const direct = (init?: RequestInit) => fetch(`${base}/api/notes`, init);
+  assert.equal((await direct({ headers: forged })).status, 401);
+  assert.equal((await direct({ method: 'POST', headers: { ...json, cookie, origin: 'http://sibling.example.test' }, body: '{"title":"blocked"}' })).status, 403);
+  const post = await app.request('/api/notes', { method: 'POST', headers: { ...same, ...forged, cookie }, body: '{"title":"Through web"}' });
+  assert.equal(post.status, 201);
+  const note = await post.json();
+  assert.equal(note.via, null);
+  const get = await direct({ headers: { ...forged, cookie } });
+  assert.equal(get.status, 200);
+  assert.deepEqual(await get.json(), [note]);
+  assert.equal(rechecks.length, 0);
+
+  const age = () => pool.query(`UPDATE sessions SET checked_at = now() - interval '6 minutes',
+    expires_at = now() + interval '23 hours' WHERE user_id = $1
+    RETURNING trunc(extract(epoch FROM expires_at - interval '1 day') * 1000)::text AS start`, [who]);
+  const { rows: [session] } = await age();
+  recheckStatus = 200;
+  t.after(() => { recheckStatus = 404; });
+  const [again, web] = await Promise.all([
+    direct({ headers: { cookie } }), app.request('/api/notes', { headers: { cookie } }),
+  ]);
+  assert.equal(again.status, 200);
+  assert.equal(web.status, 200);
+  assert.deepEqual(rechecks, [{ url: `/users/${who}`, start: session.start, authenticated: true }]);
+  assert.equal((await pool.query('SELECT role FROM users WHERE id = $1', [who])).rows[0].role, 'member');
+
+  await age();
+  recheckStatus = 404;
+  assert.equal((await direct({ headers: { cookie } })).status, 401);
+  assert.equal((await app.request('/api/notes', { headers: { cookie } })).status, 401);
+  assert.equal((await direct({ headers: { cookie } })).status, 401);
+  assert.equal(rechecks.length, 2);
+  assert.equal((await pool.query('SELECT 1 FROM sessions WHERE user_id = $1', [who])).rowCount, 0);
+});
+
 const form = (path: string, body: Record<string, string>) => app.request(path, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', host: 'localhost' }, body: new URLSearchParams(body) });
 const rpc = (token: string, method: string, params?: unknown) => app.request('/mcp', { method: 'POST', headers: { ...json, host: 'localhost', authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
 const call = async (token: string, name: string, args: Record<string, unknown> = {}) => (await (await rpc(token, 'tools/call', { name, arguments: args })).json() as { result: { content: { text: string }[]; isError?: boolean } }).result;

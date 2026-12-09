@@ -8,6 +8,7 @@ import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from '
 import { readdirSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { after, test } from 'node:test';
+import { startTestApi } from './test/api.ts';
 
 const db = `starter_mcp_edge_${process.pid}`;
 const pg = spawnSync('createdb', [db], { encoding: 'utf8' }).status === 0;
@@ -41,7 +42,9 @@ process.env.AGC_IDENTITY_ISSUER = ISS;
 process.env.AGC_AUTH_TOKEN ||= 'test-token-not-a-secret';
 const { app } = await import('./app.ts');
 const { pool } = await import('./db.ts');
-after(async () => { await pool.end(); fake.close(); if (pg) spawnSync('dropdb', ['--if-exists', db]); });
+let stopApi: (() => Promise<void>) | undefined;
+after(async () => { await stopApi?.(); await pool.end(); fake.close(); if (pg) spawnSync('dropdb', ['--if-exists', db]); });
+if (pg) stopApi = await startTestApi();
 const skip = !pg && 'no local Postgres (createdb failed)';
 
 const b64 = (v: object) => Buffer.from(JSON.stringify(v)).toString('base64url');
@@ -57,6 +60,29 @@ const gate = (email: string, providerId: string | undefined, role = 'member', cl
   'x-agc-identity': assertion(email, { ...(providerId === undefined ? {} : { provider_id: providerId }), ...claims }),
 });
 const same = { 'content-type': 'application/json', origin: 'http://localhost' };
+test('AUTH-7, AUTH-9: target sign-in works through Hono without granting a reusable Axum identity', { skip }, async (t) => {
+  const headers = gate('edge-notes@example.test', 'edge-notes');
+  const fetchOriginal = globalThis.fetch;
+  const url = `${process.env.AGC_SERVICE_API_URL}/api/notes`;
+  assert.equal((await fetchOriginal(url, { headers })).status, 401);
+  t.mock.method(globalThis, 'fetch', async (...args: Parameters<typeof fetchOriginal>) => {
+    if (args[0] === url) {
+      const upstream = new Headers(args[1]?.headers);
+      assert.equal(upstream.has('x-agc-user-email'), false);
+      assert.equal(upstream.has('x-agc-identity'), false);
+      assert.equal(upstream.has('cookie'), false);
+      assert.equal((await fetchOriginal(url, { method: 'GET', headers: upstream })).status, 401);
+      const sent = await fetchOriginal(...args);
+      assert.equal(sent.status, 201);
+      assert.equal((await fetchOriginal(...args)).status, 401, 'the credential was already redeemed');
+      return sent;
+    }
+    return fetchOriginal(...args);
+  });
+  const note = await app.request('/api/notes', { method: 'POST', headers: { ...headers, ...same }, body: '{"title":"Gate-authorized note"}' });
+  assert.equal(note.status, 201);
+});
+
 const rpc = (token: string, method: string, params?: unknown) => app.request('/mcp', { method: 'POST', headers: { 'content-type': 'application/json', host: 'localhost', authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
 
 async function authorize(headers: Record<string, string>) {

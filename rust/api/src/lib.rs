@@ -3,6 +3,7 @@ use sqlx::{ConnectOptions, PgConnection, postgres::PgConnectOptions};
 use std::{env, str::FromStr, time::Duration};
 
 pub mod jobs;
+pub mod session;
 pub mod storage;
 
 pub fn log(level: &str, msg: &str, attrs: Value) {

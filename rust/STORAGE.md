@@ -13,7 +13,7 @@ CREATE TABLE uploads (
 CREATE INDEX uploads_user_id ON uploads(user_id);
 ```
 
-Register `POST /api/uploads` and `GET /api/uploads/download?key=...` in Hono and forward only after authenticating the caller (AUTH-9). In the Axum handlers use the same `Identity` extractor as notes. The examples below are the two handlers' core; the starter does not install either route or table.
+Register `POST /api/uploads` and `GET /api/uploads/download?key=...` in Hono and forward with `forwardApi` (AUTH-9). In the Axum handlers use the same `Identity` extractor as notes to authenticate the request and scope it to the caller. The examples below are the two handlers' core; the starter does not install either route or table.
 
 ```rust
 use starter_api::storage::{sign_upload, sign_download, Download};
