@@ -8,7 +8,7 @@ dev    = "npm run dev"          # agc up: the API and the UI on one port, reload
 health = "/api/health"
 # no `command`: agent.cloud's Node image runs `npm start`
 
-# AUTH-9: no paths. Only processes in this release may assert a user's identity here.
+# AUTH-9: Axum verifies the app session itself. With app sign-in, optionally add paths = ["/api/notes"].
 [service.api]
 build  = "api"
 port   = 8081

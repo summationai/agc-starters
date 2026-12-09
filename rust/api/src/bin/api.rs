@@ -1,11 +1,10 @@
 use axum::{
     Json, Router,
     extract::{FromRequestParts, Path, State, rejection::JsonRejection},
-    http::{StatusCode, request::Parts},
+    http::{Method, StatusCode, header, request::Parts},
     response::{IntoResponse, Response},
     routing::{delete, get},
 };
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -13,7 +12,9 @@ use sqlx::{PgPool, postgres::PgPoolOptions};
 use starter_api::{
     database, event,
     jobs::{self, Jobs},
-    log, required, shutdown,
+    log, required,
+    session::{Sessions, token_hash},
+    shutdown,
 };
 use std::{
     env,
@@ -27,6 +28,7 @@ use uuid::Uuid;
 struct App {
     pool: PgPool,
     jobs: Jobs,
+    sessions: Option<Sessions>,
 }
 
 struct Identity {
@@ -34,24 +36,76 @@ struct Identity {
     via: Option<String>,
 }
 
-impl<S: Sync> FromRequestParts<S> for Identity {
+impl FromRequestParts<App> for Identity {
     type Rejection = Response;
 
-    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
-        // AUTH-9: PSVC-3 and PSVC-5 make this a trusted hop. Never route ingress to this service.
-        let id = parts
-            .headers
-            .get("x-starter-user-id")
-            .and_then(|h| h.to_str().ok())
-            .and_then(|s| Uuid::parse_str(s).ok())
-            .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "unauthorized", "Sign in first."))?;
-        let via = parts
-            .headers
-            .get("x-starter-via")
-            .and_then(|h| URL_SAFE_NO_PAD.decode(h.as_bytes()).ok())
-            .and_then(|b| String::from_utf8(b).ok());
-        Ok(Self { id, via })
+    async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self, Self::Rejection> {
+        // SEC-6: direct browser writes don't pass through Hono's origin check.
+        if !matches!(parts.method, Method::GET | Method::HEAD | Method::OPTIONS)
+            && !own_origin(parts)
+        {
+            return Err(error(
+                StatusCode::FORBIDDEN,
+                "cross_origin",
+                "Changes come from this app’s own pages.",
+            ));
+        }
+        if let Some(sessions) = &app.sessions
+            && let Some(user) = sessions
+                .authenticate(&parts.headers)
+                .await
+                .map_err(database_error)?
+        {
+            return Ok(Self {
+                id: user.id,
+                via: None,
+            });
+        }
+        // AUTH-9: only an opaque, single-use database credential can carry a request with no app session.
+        if let Some(token) = parts.headers.get(header::AUTHORIZATION)
+            .and_then(|h| h.to_str().ok()).and_then(|h| h.strip_prefix("Bearer "))
+            .filter(|t| t.len() == 43 && t.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)))
+            && let Some((id, via)) = sqlx::query_as::<_, (Uuid, Option<String>)>(
+                "DELETE FROM api_calls WHERE token_hash = $1 AND method = $2 AND path = $3 AND expires_at > now()
+                 RETURNING user_id, via",
+            ).bind(token_hash(token)).bind(parts.method.as_str())
+                .bind(parts.uri.path_and_query().map(|p| p.as_str()).unwrap_or(""))
+                .fetch_optional(&app.pool).await.map_err(database_error)?
+        {
+            return Ok(Self { id, via });
+        }
+        Err(error(
+            StatusCode::UNAUTHORIZED,
+            "unauthorized",
+            "Sign in first.",
+        ))
     }
+}
+
+fn own_origin(parts: &Parts) -> bool {
+    if let Some(origin) = parts.headers.get(header::ORIGIN) {
+        let host = parts
+            .headers
+            .get(header::HOST)
+            .and_then(|h| h.to_str().ok())
+            .or_else(|| parts.uri.authority().map(|a| a.as_str()));
+        return origin
+            .to_str()
+            .ok()
+            .and_then(|s| url::Url::parse(s).ok())
+            .is_some_and(|url| {
+                matches!(url.scheme(), "http" | "https")
+                    && host.is_some_and(|h| {
+                        h.eq_ignore_ascii_case(
+                            &url[url::Position::BeforeHost..url::Position::AfterPort],
+                        )
+                    })
+            });
+    }
+    parts
+        .headers
+        .get("sec-fetch-site")
+        .is_none_or(|site| site == "same-origin" || site == "none")
 }
 
 #[derive(Serialize)]
@@ -203,12 +257,34 @@ async fn main() {
         .idle_timeout(Duration::from_secs(60))
         .acquire_timeout(Duration::from_secs(10))
         .connect_lazy_with(db.clone());
+    let on_mirror = env::var("AGENTCLOUD_MIRROR").is_ok_and(|value| !value.is_empty());
+    let sessions = if env::var("AGC_AUTH_PROVIDER").as_deref() == Ok("edge") {
+        None // AUTH-7: a target's own sign-in has no app session.
+    } else {
+        Some(
+            Sessions::new(
+                pool.clone(),
+                &required("AGC_AUTH_URL"),
+                required("AGC_AUTH_TOKEN"),
+                on_mirror,
+            )
+            .unwrap_or_else(|_| {
+                log(
+                    "error",
+                    "Could not start the session recheck client",
+                    json!({}),
+                );
+                std::process::exit(1);
+            }),
+        )
+    };
     let app = router(App {
         pool,
         jobs: Jobs::new(db),
+        sessions,
     });
     // A native mirror shares the host network; only there use loopback. In a release the platform isolates the pod.
-    let host = if env::var("AGENTCLOUD_MIRROR").is_ok() {
+    let host = if on_mirror {
         Ipv4Addr::LOCALHOST
     } else {
         Ipv4Addr::UNSPECIFIED
@@ -241,20 +317,24 @@ mod tests {
     use tower::ServiceExt;
 
     #[tokio::test]
-    async fn auth_9_notes_refuse_missing_or_malformed_identity_before_database_access() {
+    async fn auth_9_notes_refuse_missing_or_forged_identity_before_database_access() {
         let db = "postgresql://localhost/unreachable"
             .parse::<sqlx::postgres::PgConnectOptions>()
             .unwrap();
+        let pool = PgPoolOptions::new().connect_lazy_with(db.clone());
+        let sessions =
+            Sessions::new(pool.clone(), "http://127.0.0.1:9", "fake".into(), false).unwrap();
         let app = router(App {
-            pool: PgPoolOptions::new().connect_lazy_with(db.clone()),
+            pool,
             jobs: Jobs::new(db),
+            sessions: Some(sessions),
         });
         for (method, path) in [
             ("GET", "/api/notes"),
             ("POST", "/api/notes"),
             ("DELETE", "/api/notes/1"),
         ] {
-            for identity in [None, Some("not-a-uuid")] {
+            for identity in [None, Some("00000000-0000-4000-8000-0000000000a1")] {
                 let mut req = Request::builder().method(method).uri(path);
                 if let Some(value) = identity {
                     req = req.header("x-starter-user-id", value);

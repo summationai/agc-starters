@@ -86,20 +86,20 @@ api(app, 'get', '/api/me', { summary: 'Who is signed in: their id, email and nam
 const NoteIn = z.object({ title: z.string().trim().min(1).max(200).describe('The note\u2019s title, 1 to 200 characters') });
 
 api(app, 'get', '/api/notes', { summary: 'List your notes, newest first: up to 100, each with its id, title, when it was made, and the agent it came through, if any.' }, async (c) => {
-  return forwardApi('GET', '/api/notes', signedIn(c).id);
+  return forwardApi(c, '/api/notes');
 });
 
 api(app, 'post', '/api/notes', { summary: 'Add a note with a title. Each new note sends you an email. A title you already have is refused.', json: NoteIn }, async (c, { json: { title } }) => {
-  return forwardApi('POST', '/api/notes', signedIn(c).id, { title }, c.get('via'));
+  return forwardApi(c, '/api/notes', { title });
 });
 
 api(app, 'delete', '/api/notes/:id', { summary: 'Delete one of your notes, by its id. It can\u2019t be undone.' }, async (c) => {
-  const user = signedIn(c);
+  signedIn(c);
   const id = c.req.param('id') ?? '';
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
     return c.json({ error: { code: 'not_found', message: 'No such note.' } }, 404);
   }
-  return forwardApi('DELETE', `/api/notes/${id}`, user.id);
+  return forwardApi(c, `/api/notes/${id}`);
 });
 
 // Only for agent.cloud's conformance suite: an error and a slow request, to prove logging and graceful shutdown.
