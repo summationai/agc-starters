@@ -282,7 +282,9 @@ export const lint: Record<string, (s: Stack) => TestResult> = {
     if (!slow.includes('Give routes tested only in parallel a serial smoke step with realistic data')) return fail('AGENTS.md must give routes tested only in parallel a realistic serial smoke baseline (DOC-11)');
     if (!slow.includes('measure time spent waiting for database connections or locks, and shorten transactions that hold locks')) return fail('AGENTS.md must say how to diagnose contention when the serial step is fast (DOC-11)');
     const lookup = text.split('\n').find((l) => l.startsWith('- **Lookup indexes:**')) ?? '';
-    if (!lookup.includes('`unindexed-id`, "No index on <table>(<column>)"')) return fail('AGENTS.md must name the unindexed-id warning and its title separately from foreign keys (DOC-11)');
+    if (!lookup.includes('`unindexed-id`, "No index on <table>.<column>"')) return fail('AGENTS.md must name the unindexed-id warning and its title separately from foreign keys (DOC-11)');
+    const lookupFix = ['named `id` or ending in `_id`', "isn't part of a foreign key", 'first key column of a valid index', '`CREATE INDEX ON orders (sandbox_id);` in a migration', 'valid partial, primary-key or unique index', 'an expression, a later key column or an `INCLUDE` column', "`agc check` and a ship's rehearsal warn after migrations"];
+    for (const clause of lookupFix) if (!lookup.includes(clause)) return fail(`AGENTS.md lookup-index guidance must say: ${clause} (DOC-11)`);
     if (['small mirror', '`EXPLAIN`', '`Index Scan`', '`Seq Scan`'].some((phrase) => !lookup.includes(phrase))) return fail('AGENTS.md must explain how to check index use with EXPLAIN on a small mirror (DOC-11)');
     if (!text.includes('decide how long its rows are needed') || !text.includes('`unbounded-table`')) return fail('AGENTS.md doesn\u2019t say to decide how long a table\u2019s rows are needed and delete older ones (DOC-12)');
     const growing = text.split('\n').find((line) => line.includes('`unbounded-table`, "Table <name> grows and nothing deletes from it"'));
