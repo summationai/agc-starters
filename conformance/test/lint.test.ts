@@ -153,6 +153,11 @@ test('each broken copy fails the rule it breaks', async () => {
   for (const phrase of ['`unindexed-id`', '"No index on <table>(<column>)"', 'small mirror', '`EXPLAIN`', '`Index Scan`', '`Seq Scan`', '**Lookup indexes:**']) {
     assert.equal(outcome('LINT:agents-md', await broken((d) => writeFileSync(join(d, 'AGENTS.md'), readFileSync(join(GOOD, 'AGENTS.md'), 'utf8').replace(phrase, '')))), 'fail', `DOC-11: lookup-index guidance omits ${phrase}`);
   }
+  const misplacedPlan = await broken((d) => {
+    const guide = join(d, 'AGENTS.md');
+    writeFileSync(guide, readFileSync(guide, 'utf8').replace(' On a small mirror, prefix', '\n\nOn a small mirror, prefix'));
+  });
+  assert.equal(lint['LINT:agents-md']!(misplacedPlan).evidence, 'AGENTS.md must explain how to check index use with EXPLAIN on a small mirror (DOC-11)', 'DOC-11: EXPLAIN advice outside the lookup-index bullet does not count');
   assert.equal(outcome('LINT:agents-md', await broken((d) => writeFileSync(join(d, 'AGENTS.md'), readFileSync(join(GOOD, 'AGENTS.md'), 'utf8').replace(/- \*\*A table that only grows:\*\*[^\n]*\n/, '')))), 'fail', 'DOC-12: no word on tables that only grow');
   assert.equal(outcome('LINT:agents-md', await broken((d) => writeFileSync(join(d, 'AGENTS.md'), readFileSync(join(GOOD, 'AGENTS.md'), 'utf8').replace(', "Table <name> grows and nothing deletes from it"', '')))), 'fail', 'DOC-12: the finding\u2019s title left out');
   assert.equal(outcome('LINT:agents-md', await broken((d) => writeFileSync(join(d, 'AGENTS.md'), readFileSync(join(GOOD, 'AGENTS.md'), 'utf8').replace(/A foreign key's `ON DELETE CASCADE` doesn't count[^.]*\./, '')))), 'fail', 'DOC-12: no word on cascades');
