@@ -281,6 +281,9 @@ export const lint: Record<string, (s: Stack) => TestResult> = {
     if (!slow || missing.length) return fail(`AGENTS.md doesn\u2019t say how to keep a route under a second${slow ? ` (it names no ${missing.join(', ')})` : ', naming the review\u2019s `slow-route` and its title, "<METHOD> <path> is slow"'} (DOC-11)`);
     if (!slow.includes('Give routes tested only in parallel a serial smoke step with realistic data')) return fail('AGENTS.md must give routes tested only in parallel a realistic serial smoke baseline (DOC-11)');
     if (!slow.includes('measure time spent waiting for database connections or locks, and shorten transactions that hold locks')) return fail('AGENTS.md must say how to diagnose contention when the serial step is fast (DOC-11)');
+    const lookup = text.split('\n').find((l) => l.startsWith('- **Lookup indexes:**')) ?? '';
+    if (!lookup.includes('`unindexed-id`, "No index on <table>(<column>)"')) return fail('AGENTS.md must name the unindexed-id warning and its title separately from foreign keys (DOC-11)');
+    if (['small mirror', '`EXPLAIN`', '`Index Scan`', '`Seq Scan`'].some((phrase) => !lookup.includes(phrase))) return fail('AGENTS.md must explain how to check index use with EXPLAIN on a small mirror (DOC-11)');
     if (!text.includes('decide how long its rows are needed') || !text.includes('`unbounded-table`')) return fail('AGENTS.md doesn\u2019t say to decide how long a table\u2019s rows are needed and delete older ones (DOC-12)');
     const growing = text.split('\n').find((line) => line.includes('`unbounded-table`, "Table <name> grows and nothing deletes from it"'));
     if (!growing) return fail('AGENTS.md\u2019s unbounded-table line doesn\u2019t name the finding\u2019s title, "Table <name> grows and nothing deletes from it" (DOC-12)');
