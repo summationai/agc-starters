@@ -150,6 +150,9 @@ test('each broken copy fails the rule it breaks', async () => {
   }
   assert.equal(outcome('LINT:agents-md', await broken((d) => writeFileSync(join(d, 'AGENTS.md'), readFileSync(join(GOOD, 'AGENTS.md'), 'utf8').replace('a serial smoke step with realistic data', 'another check')))), 'fail', 'DOC-11: no realistic serial smoke baseline');
   assert.equal(outcome('LINT:agents-md', await broken((d) => writeFileSync(join(d, 'AGENTS.md'), readFileSync(join(GOOD, 'AGENTS.md'), 'utf8').replace('measure time spent waiting for database connections or locks, and shorten transactions that hold locks', 'investigate')))), 'fail', 'DOC-11: no advice for diagnosing contention');
+  for (const part of ['Exercise sign-in in a `SIGN IN` smoke step', 'with a warm database, time the code exchange and database work separately']) {
+    assert.equal(outcome('LINT:agents-md', await broken((d) => writeFileSync(join(d, 'AGENTS.md'), readFileSync(join(GOOD, 'AGENTS.md'), 'utf8').replace(part, '')))), 'fail', `DOC-11: no sign-in guidance on ${part}`);
+  }
   for (const phrase of ['`unindexed-id`', '"No index on <table>.<column>"', 'named `id` or ending in `_id`', "isn't part of a foreign key", 'first key column of a valid index', '`CREATE INDEX ON orders (sandbox_id);` in a migration', 'valid partial, primary-key or unique index', 'an expression, a later key column or an `INCLUDE` column', 'Add the index in the same migration that adds the ID column.', "Fix any warning from `agc migrate`, `agc check` or the ship's rehearsal before shipping.", 'small mirror', '`EXPLAIN`', '`Index Scan`', '`Seq Scan`', '**Lookup indexes:**']) {
     assert.equal(outcome('LINT:agents-md', await broken((d) => writeFileSync(join(d, 'AGENTS.md'), readFileSync(join(GOOD, 'AGENTS.md'), 'utf8').replace(phrase, '')))), 'fail', `DOC-11: lookup-index guidance omits ${phrase}`);
   }
