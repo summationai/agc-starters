@@ -150,6 +150,7 @@ test('each broken copy fails the rule it breaks', async () => {
   }
   assert.equal(outcome('LINT:agents-md', await broken((d) => writeFileSync(join(d, 'AGENTS.md'), readFileSync(join(GOOD, 'AGENTS.md'), 'utf8').replace('a serial smoke step with realistic data', 'another check')))), 'fail', 'DOC-11: no realistic serial smoke baseline');
   assert.equal(outcome('LINT:agents-md', await broken((d) => writeFileSync(join(d, 'AGENTS.md'), readFileSync(join(GOOD, 'AGENTS.md'), 'utf8').replace('measure time spent waiting for database connections or locks, and shorten transactions that hold locks', 'investigate')))), 'fail', 'DOC-11: no advice for diagnosing contention');
+  assert.equal(outcome('LINT:agents-md', await broken((d) => writeFileSync(join(d, 'AGENTS.md'), readFileSync(join(GOOD, 'AGENTS.md'), 'utf8').replace('Test the same route in multiple parallel smoke steps with realistic inputs, and investigate repeated slow responses even when each batch has fast ones.', '')))), 'fail', 'DOC-11: no guidance for repeated slow responses');
   for (const part of ['Exercise sign-in in a `SIGN IN` smoke step', 'with a warm database, time the code exchange and database work separately']) {
     assert.equal(outcome('LINT:agents-md', await broken((d) => writeFileSync(join(d, 'AGENTS.md'), readFileSync(join(GOOD, 'AGENTS.md'), 'utf8').replace(part, '')))), 'fail', `DOC-11: no sign-in guidance on ${part}`);
   }
