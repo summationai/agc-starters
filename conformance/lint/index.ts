@@ -273,6 +273,7 @@ export const lint: Record<string, (s: Stack) => TestResult> = {
         !idleCopy.includes("Delete only copies you're responsible for and have confirmed nobody needs.")) {
       return fail('AGENTS.md\u2019s idle-copy line doesn\u2019t explain how to safely retire copies at handoff even if nothing shipped (DOC-8)');
     }
+    if (!idleCopy.includes('after a failed migration, read any idle-copy warnings from `agc check` or `agc ship` and follow these same cleanup steps even if no warning appears.')) return fail('AGENTS.md’s idle-copy line doesn’t explain what to do after a failed migration (DOC-8)');
     if (!text.includes('`no-status-route`')) return fail('AGENTS.md doesn\u2019t tell a lake app to serve /api/status (DOC-9)');
     if (!/`restarts`\s*\("The app restarts unexpectedly"\)/.test(text)) return fail('AGENTS.md must name the review’s `restarts` finding with its title (DOC-10)');
     // DOC-11: the rule's name, and each of its three causes: a query per row, a missing index, an outside call in the request.

@@ -64,8 +64,8 @@ test('RFR-10: both starter guides name no-checks and how to avoid it after a mig
   }
 });
 
-test('DOC-8, RFR-10: both starter guides pass LINT:agents-md with the idle-copy handoff advice', async () => {
-  for (const stack of ['typescript', 'python']) {
+test('DOC-8, RFR-10: all starter guides pass LINT:agents-md with the idle-copy handoff advice', async () => {
+  for (const stack of ['typescript', 'python', 'rust']) {
     const result = lint['LINT:agents-md']!(await readStack(join(import.meta.dirname, '../..', stack)));
     assert.equal(result.outcome, 'pass', `${stack}: ${result.evidence}`);
   }
@@ -83,6 +83,17 @@ test('DOC-8: LINT:agents-md rejects missing idle-copy handoff advice or missing 
     assert.equal(result.outcome, 'fail', clause);
     assert.match(result.evidence, /safely retire copies at handoff.*DOC-8/, clause);
   }
+});
+
+test('DOC-8: LINT:agents-md rejects missing idle-copy advice after a failed migration', async () => {
+  const stack = await broken((dir) => {
+    const path = join(dir, 'AGENTS.md');
+    const guide = readFileSync(path, 'utf8');
+    writeFileSync(path, guide.replace('after a failed migration, read any idle-copy warnings from `agc check` or `agc ship`', ''));
+  });
+  const result = lint['LINT:agents-md']!(stack);
+  assert.equal(result.outcome, 'fail');
+  assert.match(result.evidence, /after a failed migration.*DOC-8/);
 });
 
 test('each broken copy fails the rule it breaks', async () => {
