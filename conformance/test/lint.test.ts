@@ -89,7 +89,7 @@ test('DOC-8: LINT:agents-md rejects missing idle-copy advice after a failed migr
   const stack = await broken((dir) => {
     const path = join(dir, 'AGENTS.md');
     const guide = readFileSync(path, 'utf8');
-    writeFileSync(path, guide.replace('after a failed migration, read the idle-copy warnings from `agc check` or `agc ship`', ''));
+    writeFileSync(path, guide.replace('after a failed migration, read any idle-copy warnings from `agc check` or `agc ship`', ''));
   });
   const result = lint['LINT:agents-md']!(stack);
   assert.equal(result.outcome, 'fail');
