@@ -30,7 +30,7 @@ test('DOC-17, RFR-10: every shipped guide names server-errors and says to reject
     const line = guide.split('\n').find((l) => l.includes('`server-errors`, "Requests fail with server errors, most on <METHOD> <path>"'));
     assert.ok(line, `${stack}: missing the review rule and title`);
     assert.match(line, /Validate the decoded JSON shape before using its fields/);
-    assert.ok(line.includes('Reject any wrong JSON type with 400, including a string, number, boolean or `null` when the route requires an object or array.'), stack);
+    assert.ok(line.includes('Validate the type of the body and of each field before using them; return 400 for any mismatch.'), stack);
     assert.ok(line.includes('Reject an empty object (`{}`) with 400 when the route requires fields.'), stack);
   }
 });
