@@ -35,6 +35,15 @@ test('DOC-17, RFR-10: every shipped guide names server-errors and says to reject
   }
 });
 
+test('DOC-18, RFR-10: every shipped guide names silent-errors and explains how to handle sign-in failures', () => {
+  for (const stack of ['typescript', 'python', 'rust']) {
+    const guide = readFileSync(join(import.meta.dirname, '../..', stack, 'AGENTS.md'), 'utf8');
+    const line = guide.split('\n').find((l) => l.includes('`silent-errors`, "Server errors happen, but nothing is logged"'));
+    assert.ok(line, `${stack}: missing the review rule and title`);
+    assert.match(line, /Reject invalid sign-in state with a 4xx, and log real 5xx failures in sign-in handlers before responding/, stack);
+  }
+});
+
 test('DOC-10, RFR-10: both shipped guides explain how to handle and check background failures', () => {
   for (const stack of ['typescript', 'python']) {
     const guide = readFileSync(join(import.meta.dirname, '../..', stack, 'AGENTS.md'), 'utf8');
@@ -155,7 +164,6 @@ test('each broken copy fails the rule it breaks', async () => {
   assert.equal(outcome('LINT:agents-md', await broken((d) => writeFileSync(join(d, 'AGENTS.md'), readFileSync(join(GOOD, 'AGENTS.md'), 'utf8').replace(', most on <METHOD> <path>', '')))), 'fail', 'DOC-17: the finding\u2019s title left out');
   assert.equal(outcome('LINT:agents-md', await broken((d) => writeFileSync(join(d, 'AGENTS.md'), readFileSync(join(GOOD, 'AGENTS.md'), 'utf8').replace(/- \*\*Server errors:\*\*[^\n]*\n/, '')))), 'fail', 'DOC-18: no word on logging server errors');
   assert.equal(outcome('LINT:agents-md', await broken((d) => writeFileSync(join(d, 'AGENTS.md'), readFileSync(join(GOOD, 'AGENTS.md'), 'utf8').replace(', "Server errors happen, but nothing is logged"', '')))), 'fail', 'DOC-18: the finding\u2019s title left out');
-  assert.equal(outcome('LINT:agents-md', await broken((d) => writeFileSync(join(d, 'AGENTS.md'), readFileSync(join(GOOD, 'AGENTS.md'), 'utf8').replace('Reject invalid sign-in state with a 4xx, and log real 5xx failures in sign-in handlers before responding.', '')))), 'fail', 'DOC-18: no guidance for sign-in handlers');
   assert.equal(outcome('LINT:agents-md', await broken((d) => writeFileSync(join(d, 'AGENTS.md'), readFileSync(join(GOOD, 'AGENTS.md'), 'utf8').replace(/- Every route answers[^\n]*\n/, '')))), 'fail', 'DOC-11: no word on slow routes');
   assert.equal(outcome('LINT:agents-md', await broken((d) => writeFileSync(join(d, 'AGENTS.md'), readFileSync(join(GOOD, 'AGENTS.md'), 'utf8').replace(', "<METHOD> <path> is slow"', '')))), 'fail', 'DOC-11: the finding\u2019s title left out');
   for (const [cut, what] of [[/ rather than one per row/, 'a query per row'], [/, index what it filters and joins by/, 'an index'], [/, and put an outside call in a job rather than make the person wait on it/, 'outside calls']] as const) {

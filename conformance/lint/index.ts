@@ -306,8 +306,7 @@ export const lint: Record<string, (s: Stack) => TestResult> = {
     // DOC-17: agent-cloud's server-errors root fix: bad input answers 4xx, naming the rule and its title.
     if (!text.includes('`server-errors`, "Requests fail with server errors, most on <METHOD> <path>"')) return fail('AGENTS.md doesn\u2019t say bad input answers 4xx, naming the review\u2019s `server-errors` and its title, "Requests fail with server errors, most on <METHOD> <path>" (DOC-17)');
     // DOC-18: agent-cloud's silent-errors root fix: each server error is logged at error level, naming the rule and its title.
-    const silentErrors = text.split('\n').find((l) => l.includes('`silent-errors`, "Server errors happen, but nothing is logged"')) ?? '';
-    if (!silentErrors.includes('Reject invalid sign-in state with a 4xx, and log real 5xx failures in sign-in handlers before responding.')) return fail('AGENTS.md must name silent-errors and its title and say how to handle invalid sign-in state and real 5xx failures (DOC-18)');
+    if (!text.includes('`silent-errors`, "Server errors happen, but nothing is logged"')) return fail('AGENTS.md doesn\u2019t say to log each server error at error level, naming the review\u2019s `silent-errors` and its title, "Server errors happen, but nothing is logged" (DOC-18)');
     // DOC-16: act for the person and report in outcomes, as agent.cloud's own AGENTS.md opens (its ORI-4).
     const talking = text.split('\n## Talking to your person\n')[1]?.split('\n## ')[0] ?? '';
     const unsaid = ['never runs agc or a terminal', 'means do it, then report', 'Ask only when agc returns a decision for a person', 'says to get their yes (a brought app\'s port plan)', 'their request leaves a choice open', 'at most three plain lines', '`data.tell_person`, post it word for word'].filter((w) => !talking.includes(w));
