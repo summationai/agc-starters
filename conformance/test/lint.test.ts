@@ -46,10 +46,13 @@ test('DOC-18, RFR-10: every shipped guide names silent-errors and explains how t
   }
 });
 
-test('DOC-10, RFR-10: both shipped guides explain how to handle and check background failures', () => {
-  for (const stack of ['typescript', 'python']) {
+test('DOC-10, RFR-10: every starter explains how to prevent crashes and clean exits', () => {
+  for (const stack of ['typescript', 'python', 'rust']) {
     const guide = readFileSync(join(import.meta.dirname, '../..', stack, 'AGENTS.md'), 'utf8');
-    assert.match(guide, /Catch and log errors inside background callbacks, and exercise those paths in smoke checks/, stack);
+    const line = guide.split('\n').find((l) => l.includes('`restarts` ("The app restarts unexpectedly")'));
+    assert.ok(line, `${stack}: missing the review rule and title`);
+    assert.match(line, /Catch and log errors inside background callbacks, and exercise those paths in smoke checks/, stack);
+    assert.ok(line.includes('Keep web and worker commands in the foreground: even exit status 0 causes a restart in production.'), stack);
   }
 });
 
