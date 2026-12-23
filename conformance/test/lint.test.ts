@@ -110,6 +110,17 @@ test('DOC-8: LINT:agents-md rejects missing idle-copy advice after a failed migr
   assert.match(result.evidence, /after a failed migration.*DOC-8/);
 });
 
+test('DOC-8: LINT:agents-md rejects missing idle-copy advice after a startup failure', async () => {
+  const stack = await broken((dir) => {
+    const path = join(dir, 'AGENTS.md');
+    const guide = readFileSync(path, 'utf8');
+    writeFileSync(path, guide.split("Do the same if `agc check` says the mirror needs a restart or `agc ship` says the app didn't start in rehearsal.").join(''));
+  });
+  const result = lint['LINT:agents-md']!(stack);
+  assert.equal(result.outcome, 'fail');
+  assert.match(result.evidence, /rehearsal startup failure.*DOC-8/);
+});
+
 test('each broken copy fails the rule it breaks', async () => {
   assert.equal(outcome('LINT:seed', await broken((d) => rmSync(join(d, 'seed.sql')))), 'fail', 'seed declared but missing');
   assert.equal(outcome('LINT:seed', await broken((d) => writeFileSync(join(d, 'seed.sql'), readFileSync(join(GOOD, 'seed.sql'), 'utf8').replace(/ON CONFLICT DO NOTHING;\s*$/, ';')))), 'fail', 'an insert without ON CONFLICT');
