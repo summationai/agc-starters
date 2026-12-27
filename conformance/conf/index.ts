@@ -593,27 +593,29 @@ export async function conform(stack: Stack, opts: { dev: boolean; log: (m: strin
 
     // JOB-4: an idle worker backs off and holds no connection between polls; a new job brings it back.
     {
-      await sleep(8000); // quiet: the gaps should have grown to the 4 s ceiling
+      const idleFrom = Date.now();
+      await sleep(9000); // the idle gaps should now have reached the 4 s ceiling
       const ip = await env.ipOf(worker);
       const held: number[] = [];
       for (let i = 0; i < 12; i++) {
         held.push(Number((await env.sql<{ n: number }>('SELECT count(*)::int AS n FROM pg_stat_activity WHERE client_addr = $1::inet', [ip]))[0]!.n));
-        await sleep(500);
+        await sleep(750);
       }
-      const idleFrom = Date.now() - 14_000;
       const idle = await env.claims(idleFrom);
       const gaps = idle.slice(1).map((t, i) => (t - idle[i]!) / 1000);
       // A job only the worker runs: queued straight into the table, as one with no request behind it would be. A
       // request's own job the web process runs at once (JOB-5), so it wouldn't bring the worker back.
-      const id = await queueNote(`Idle ${tag()}`);
       const t0 = Date.now();
-      const got = await until(15_000, async () => ((await env.mail()).some((m) => m.key === `note-${id}/created`) ? Date.now() : undefined), 200);
+      const id = await queueNote(`Idle ${tag()}`);
+      // One scaled idle interval plus slack for TLS, the email send, and observation.
+      const got = await until(6_000, async () => ((await env.mail()).some((m) => m.key === `note-${id}/created`) ? Date.now() : undefined), 200);
       await sleep(2000);
       const after = await env.claims(t0);
       const fast = after.slice(1).map((t, i) => (t - after[i]!) / 1000).filter((g) => g < 1.5).length;
-      const grew = gaps.length >= 2 && Math.max(...gaps) >= 3 && Math.max(...gaps) <= 6;
+      const settled = gaps.length >= 2 && gaps.slice(-2).every((g) => g >= 3.8 && g <= 5.5);
       const quiet = held.filter((n) => n === 0).length >= 11; // one sample may land on a poll's own connection
-      const ok = grew && quiet && !!got && fast >= 1;
+      // The immediate claim after a job is fast even without a reset; require another short gap too.
+      const ok = settled && quiet && !!got && fast >= 2;
       set('CONF:jobs-idle', (ok ? pass : fail)(`idle gaps between claims: ${gaps.map((g) => g.toFixed(1)).join(', ') || 'none seen'} s (should grow to about 4); worker connections in ${held.filter((n) => n === 0).length} of 12 idle samples: none; a new job emailed ${got ? `${((got - t0) / 1000).toFixed(1)} s` : 'never'} after it was created, then ${fast} quick polls`));
     }
 

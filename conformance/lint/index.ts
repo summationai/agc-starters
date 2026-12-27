@@ -180,6 +180,18 @@ export const lint: Record<string, (s: Stack) => TestResult> = {
     };
   },
 
+  // JOB-4: the runtime test sets a short override, so check the shipped fallback separately.
+  'LINT:jobs-idle-default': (s) => {
+    const [file, fallback] = s.rust
+      ? ['api/src/bin/jobs.rs', /^\s*let ceiling = seconds\("WORKER_IDLE_MAX_SECONDS", 3600\.0\);/m]
+      : s.language === 'python'
+        ? ['app/worker.py', /^IDLE_MAX_S = float\(os\.environ\.get\("WORKER_IDLE_MAX_SECONDS", "3600"\)\)$/m]
+        : ['server/worker.ts', /^const IDLE_MAX_S = Number\(process\.env\.WORKER_IDLE_MAX_SECONDS \?\? 3600\);/m];
+    return s.files.includes(file) && fallback.test(read(s, file))
+      ? pass(`${file} defaults to a 3,600 s idle ceiling`)
+      : fail(`${file} must default WORKER_IDLE_MAX_SECONDS to 3,600 s`);
+  },
+
   'LINT:no-migrator': (s) => {
     const MIGRATORS = /^(prisma|@prisma\/client|drizzle-kit|knex|typeorm|sequelize|sequelize-cli|node-pg-migrate|db-migrate|umzug|alembic|django|yoyo-migrations|flyway|sqlalchemy-migrate)$/i;
     const deps: string[] = [];
