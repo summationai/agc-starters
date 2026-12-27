@@ -2,7 +2,7 @@
 // held runs again once its lease lapses, so every job is safe to run twice: emails carry a key that names the message,
 // and agent.cloud sends each key once. On SIGTERM the worker finishes the job in hand and exits.
 //
-// With nothing to do it backs off (10 s, 20 s, 40 s … up to 10 minutes) and holds no database connection between polls,
+// JOB-4: with nothing to do it backs off (10 s, 20 s, 40 s … up to one hour) and holds no connection between polls,
 // so the database can go to sleep. A job a request queues doesn't wait for that: the web process runs it just after it
 // answers (JOB-5, jobs.ts), and this loop is its backstop.
 //
@@ -14,7 +14,7 @@ import { log } from './log.ts';
 
 required('DATABASE_URL', 'AGC_EMAIL_URL', 'AGC_EMAIL_TOKEN'); // a missing one stops the worker at once, with its name
 const POLL_S = Number(process.env.WORKER_POLL_SECONDS ?? 10);
-const IDLE_MAX_S = Number(process.env.WORKER_IDLE_MAX_SECONDS ?? 600);
+const IDLE_MAX_S = Number(process.env.WORKER_IDLE_MAX_SECONDS ?? 3600);
 const DAY_MS = 86_400_000;
 
 let stopping = false;

@@ -65,6 +65,23 @@ test('the fixture passes every lint rule', async () => {
   }
 });
 
+test('JOB-4: every shipped worker defaults to an hourly idle poll', async () => {
+  for (const stack of ['typescript', 'python', 'rust']) {
+    const result = lint['LINT:jobs-idle-default']!(await readStack(join(import.meta.dirname, '../..', stack)));
+    assert.equal(result.outcome, 'pass', `${stack}: ${result.evidence}`);
+  }
+});
+
+test('JOB-4: LINT:jobs-idle-default rejects the old ten-minute fallback', async () => {
+  const stack = await broken((dir) => {
+    const path = join(dir, 'server/worker.ts');
+    writeFileSync(path, readFileSync(path, 'utf8').replace('?? 3600', '?? 600'));
+  });
+  const result = lint['LINT:jobs-idle-default']!(stack);
+  assert.equal(result.outcome, 'fail');
+  assert.match(result.evidence, /server\/worker\.ts must default WORKER_IDLE_MAX_SECONDS to 3,600 s/);
+});
+
 test('RFR-10: both starter guides name no-checks and how to avoid it after a migration failure or before a re-release', () => {
   for (const stack of ['typescript', 'python']) {
     const guide = readFileSync(join(import.meta.dirname, '../..', stack, 'AGENTS.md'), 'utf8');

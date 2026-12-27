@@ -19,7 +19,7 @@ async fn main() {
     required("AGC_EMAIL_TOKEN");
     let jobs = Jobs::new(db);
     let poll = seconds("WORKER_POLL_SECONDS", 10.0);
-    let ceiling = seconds("WORKER_IDLE_MAX_SECONDS", 600.0);
+    let ceiling = seconds("WORKER_IDLE_MAX_SECONDS", 3600.0); // JOB-4: let the database sleep between idle polls.
     let mut wait = poll;
     let mut prune_at = Instant::now();
     // Record a stop even during a delivery. The loop finishes that delivery before it exits.
