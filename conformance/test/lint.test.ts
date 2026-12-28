@@ -37,12 +37,13 @@ test('DOC-17, RFR-10: every shipped guide names server-errors and says to reject
   }
 });
 
-test('DOC-18, RFR-10: every shipped guide names silent-errors and explains how to handle sign-in failures', () => {
+test('DOC-18, RFR-10: every shipped guide names silent-errors and distinguishes workflow events from error logs', () => {
   for (const stack of ['typescript', 'python', 'rust']) {
     const guide = readFileSync(join(import.meta.dirname, '../..', stack, 'AGENTS.md'), 'utf8');
     const line = guide.split('\n').find((l) => l.includes('`silent-errors`, "Server errors happen, but nothing is logged"'));
     assert.ok(line, `${stack}: missing the review rule and title`);
     assert.match(line, /Reject invalid sign-in state with a 4xx, and log real 5xx failures in sign-in handlers before responding/, stack);
+    assert.ok(line.includes('A workflow event (`"agc":"event"`) goes to the event stream, not the error log; write a separate error log even when the failure also emits an event.'), stack);
   }
 });
 
