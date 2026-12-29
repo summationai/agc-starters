@@ -70,6 +70,7 @@ test('DOC-10, RFR-10: every starter explains how to prevent crashes and clean ex
     assert.ok(line, `${stack}: missing the review rule and title`);
     assert.match(line, /Catch and log errors inside background callbacks, and exercise those paths in smoke checks/, stack);
     assert.ok(line.includes('Keep web and worker commands in the foreground: even exit status 0 causes a restart in production.'), stack);
+    assert.ok(line.includes('Keep the health endpoint fast and independent of external calls. Exercise it and requests made by a rehearsal verification hook in smoke checks.'), stack);
   }
 });
 
