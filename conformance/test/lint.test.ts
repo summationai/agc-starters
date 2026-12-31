@@ -35,6 +35,7 @@ test('DOC-17, RFR-10: every shipped guide names server-errors and says to reject
     assert.ok(line.includes('Reject an empty object (`{}`) with 400 when the route requires fields.'), stack);
     assert.ok(line.includes('Reject an array where the route expects an object, and an object where it expects an array; return 400 and test the mismatch.'), stack);
     assert.ok(line.includes('`POST /api/notes {title: 42} -> 400`'), stack);
+    assert.ok(line.includes('`POST /api/notes {title: null} -> 400`'), stack);
     assert.ok(line.includes("Run `agc check` and fix any 5xx it or the ship's rehearsal names before shipping."), stack);
   }
 });
