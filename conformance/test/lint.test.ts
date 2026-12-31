@@ -24,13 +24,14 @@ const outcome = (name: string, s: Awaited<ReturnType<typeof readStack>>, rule?: 
   return rule ? (r.perRule?.[rule] ?? r).outcome : r.outcome;
 };
 
-test('DOC-17, RFR-10: every shipped guide names server-errors and says to reject wrong JSON types and missing fields', () => {
+test('DOC-17, RFR-10: every shipped guide names server-errors and says to reject wrong JSON types, missing fields and non-nullable fields set to null', () => {
   for (const stack of ['typescript', 'python', 'rust']) {
     const guide = readFileSync(join(import.meta.dirname, '../..', stack, 'AGENTS.md'), 'utf8');
     const line = guide.split('\n').find((l) => l.includes('`server-errors`, "Requests fail with server errors, most on <METHOD> <path>"'));
     assert.ok(line, `${stack}: missing the review rule and title`);
     assert.match(line, /Validate the decoded JSON shape before using its fields/);
     assert.ok(line.includes('Validate the type of the body and of each field before using them; return 400 for any mismatch.'), stack);
+    assert.ok(line.includes('Reject explicit `null` for non-nullable fields with 400.'), stack);
     assert.ok(line.includes('Reject an empty object (`{}`) with 400 when the route requires fields.'), stack);
     assert.ok(line.includes('Reject an array where the route expects an object, and an object where it expects an array; return 400 and test the mismatch.'), stack);
     assert.ok(line.includes('`POST /api/notes {title: 42} -> 400`'), stack);
